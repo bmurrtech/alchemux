@@ -68,6 +68,10 @@ _Avoid_: Install dir, repo root, next to binary
 Detect-only verification that `ffmpeg` and `ffprobe` are on PATH. Never auto-installs or shells out to package managers.
 _Avoid_: FFmpeg install step, dependency bootstrapper
 
+**yt-dlp (in-process)**:
+Distill and update use the `yt_dlp` Python package from Alchemux’s install environment (`import yt_dlp` / `python -m yt_dlp`), not a PATH or Homebrew `yt-dlp` binary. Default packaging depends on bare `yt-dlp` (no optional Brotli / `curl_cffi` extras).
+_Avoid_: Treating brew/`PATH` yt-dlp as what Alchemux runs; assuming Brotli is always present
+
 **WSL path rejection**:
 Under WSL, refuse Windows-style absolute paths (`C:\…`) and guide toward `/mnt/c/…` or a Linux path.
 _Avoid_: Path rewrite, silent path conversion

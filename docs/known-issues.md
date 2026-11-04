@@ -37,6 +37,20 @@ Curated list of **documented, recurring limitations** in Alchemux. This page hel
 
 ---
 
+## Dependency security (Oct 2026)
+
+Alchemux is a **Python + system FFmpeg** CLI. It does **not** ship Node, PHP, or a Brotli decoder.
+
+| Advisory | Alchemux stance |
+|----------|-----------------|
+| **CVE-2026-111497** (Node2Shell / HTTP2Shell / Brotli OOB write) | Default `uv`/`pip` install of Alchemux uses bare `yt-dlp` **without** `brotli` / `brotlicffi`. Confirm with `uv run yt-dlp --verbose --simulate -- URL` → Optional libraries must not list a vulnerable Brotli. If you install `yt-dlp[default]` or Homebrew yt-dlp extras, require **Brotli ≥ 1.2.1** (or 1.1.1 / 1.0.10 on older branches). |
+| **PHP2Shell** (CVE-2026-109618 / 109619) | Not applicable to this repo (no PHP web runtime). |
+| **Node runtime** | Not a project dependency. Patch host Node separately if you use it for other tools (fixed lines: 22.23.4+, 24.22.1+, 26.12.1+). |
+
+Residual (by design, not Oct CVEs): untrusted media still flows through **system FFmpeg** and **mutagen** — keep FFmpeg OS packages current; treat download URLs as a trust boundary.
+
+---
+
 ## Quick checks
 
 ```bash
@@ -44,6 +58,8 @@ alchemux doctor          # config, FFmpeg, paths
 alchemux update          # refresh yt-dlp
 alchemux update --force  # bypass daily throttle
 alchemux -h              # flags and non-interactive usage
+# Optional: confirm no vulnerable Brotli in the Alchemux env
+uv run yt-dlp --verbose --simulate -- "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 ```
 
 ---

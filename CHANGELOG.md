@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7] — 2026-11-04
+
+Patch: raise yt-dlp floor for current stable, document Oct 2026 Brotli triage for the default install path, and land agent-ops scaffold.
+
+### Added
+
+- Agent ops scaffold: root [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) pointer, [knowledge/index.md](knowledge/index.md), [docs/adr/index.md](docs/adr/index.md)
+- Local `.scratch/` pad (`diagrams/`, `adr-optics/`) for untracked agent dumps
+
+### Changed
+
+- `.gitignore`: also ignore `/pm/`, `.agents/`, `.claude/`, `/docs/prd/`, `.scratch/`
+- Minimum `yt-dlp` dependency floor raised to `>=2026.10.26` (aligned with current stable; bare install still omits optional Brotli)
+- `backend/requirements.txt` resynced to match `pyproject.toml` floors (prefer `uv.lock` as source of truth)
+
+### Security
+
+- Oct 2026 triage (CVE-2026-111497 / Node2Shell): default Alchemux packaging has **no** baked-in `brotli` / `brotlicffi` / `curl_cffi`; distill uses in-process `yt_dlp`, not PATH/Homebrew binaries. See [known-issues.md — Dependency security](docs/known-issues.md#dependency-security-oct-2026)
+
 ## [0.1.6] — 2026-08-22
 
 Patch: YouTube HTTP 403 distill failures from default player clients / SABR streams, plus a working yt-dlp update path for pip installs.

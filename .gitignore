@@ -509,3 +509,10 @@ settings.local.*
 # PyInstaller and other build artifacts in root (should use developer's pm folder instead)
 /build/
 .omx/
+
+# Agent / skill scaffold (local-only)
+/pm/
+.agents/
+.claude/
+/docs/prd/
+.scratch/

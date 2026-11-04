@@ -1,0 +1,92 @@
+# AGENTS.md
+
+Ops manual for agents working in this repo. Glossary: [CONTEXT.md](CONTEXT.md). ADRs: [docs/adr/](docs/adr/) ([index](docs/adr/index.md)). CLI-agent install/run guidance (not codebase ops): [backend/AGENTS.md](backend/AGENTS.md).
+
+## Overview
+
+Alchemux is a terminal-first media CLI (Python 3.12+) wrapping yt-dlp and system FFmpeg, with optional S3/GCP upload. Package root is `backend/` (`app` package); PyPI entrypoints `alchemux` / `amx`.
+
+## Layout
+
+- `backend/app/` — CLI, distill/seal pipeline, cloud, config
+- `backend/app/tests/` — pytest suite
+- `docs/` — install, commands, configs, known issues
+- `docs/adr/` — architecture decision records (catalog stub in `docs/adr/index.md`)
+- `knowledge/` — OKF index; glossary lives in CONTEXT.md
+- `.scratch/` — local untracked agent dumps only (`diagrams/`, `adr-optics/`; gitignored)
+- `CHANGELOG.md` — Keep a Changelog; keep `## [Unreleased]` current after implement/review
+- `.github/workflows/` — `ci.yml`, `prek.yml`, `release.yml`
+
+## Setup
+
+```bash
+uv sync --group dev
+prek install --install-hooks
+```
+
+Alternate (editable without sync): `uv pip install -e .` then install pytest / use `uv run --group dev …`.
+
+System FFmpeg (`ffmpeg` + `ffprobe` on PATH) required for real runs. See [docs/install.md](docs/install.md), [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Validation
+
+```bash
+uv run --group dev python -m pytest backend/app/tests -q
+prek run --all-files
+uv lock --check
+```
+
+CI (push/PR): [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (prek + pytest + uv smoke on Ubuntu/Windows/macOS), [`.github/workflows/prek.yml`](.github/workflows/prek.yml). Release on `v*` tags: [`.github/workflows/release.yml`](.github/workflows/release.yml); maintainer notes in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Ruff (lint + format) via prek (`prek.toml` + `[tool.ruff]` in `pyproject.toml`). Target: py312, line-length 88.
+
+## Style
+
+- Prefer domain terms from [CONTEXT.md](CONTEXT.md) in seams, tests, and UX copy.
+- No secrets in source; use env / `config.toml` (both ignored when local).
+- Keep changes scoped; do not invent commands or flags.
+
+## Git / PR
+
+- Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AI-POLICY.md](AI-POLICY.md).
+- Do not commit `.scratch/`, `/pm/`, `/docs/prd/`, or harness dirs (`.agents/`, `.claude/`, `.cursor/`).
+- Do not commit, push, tag, release, or open a PR unless requested.
+
+## Release cut
+
+When cutting a version (authorized `version` + channel; tag `v<version>`):
+
+1. **Bump** `[project].version` in [`pyproject.toml`](pyproject.toml) to match the authorized SemVer (release workflow validates tag ≡ this field).
+2. **Upkeep release-cut:** promote `CHANGELOG.md` `## [Unreleased]` → dated `## [X.Y.Z]` and leave a fresh empty Unreleased.
+3. **CONTEXT (if applicable):** if the cut resolves or changes domain terms (deps, install contract, decode path, etc.), update [CONTEXT.md](CONTEXT.md) / `knowledge/` via the **context** skill — do not leave glossary drift.
+4. Commit on the release SHA, then publish only via annotated tag `vX.Y.Z` (see [`.github/workflows/release.yml`](.github/workflows/release.yml)). Do not invent SemVer without authorization.
+
+## Boundaries
+
+- Do not put exploratory dumps in tracked `docs/` — use `.scratch/`.
+- Do not redefine glossary terms in this file; link CONTEXT. Do not edit `CONTEXT.md` or `knowledge/` from **upkeep** — use the **context** skill.
+- Project skills (if added) live only under `skills/`; do not invent skill paths elsewhere.
+- After **implement** or **code-review**, run **upkeep** then **context**. After a **release cut**, ensure pyproject version + CHANGELOG dated section match the tag.
+- Interactive wizards (`alchemux setup`, `alchemux config`) are human-only when operating the shipped CLI; use flags for agent-driven runs (see backend/AGENTS.md).
+- `backend/AGENTS.md` is CLI-agent guidance (not codebase ops). No docx tooling in this repo.
+
+## Security
+
+- Never hardcode credentials, tokens, or cloud keys.
+- Mask secrets in logs and error output.
+- Dependency / Oct 2026 Brotli triage: [docs/known-issues.md — Dependency security](docs/known-issues.md#dependency-security-oct-2026). Default install omits optional Brotli; keep system FFmpeg current.
+
+## Testing
+
+### Test index (OKF)
+
+_Stub — populate via tdd / coverage skills as tests gain OKF IDs._
+
+## References
+
+- [README.md](README.md)
+- [CHANGELOG.md](CHANGELOG.md)
+- [docs/commands.md](docs/commands.md)
+- [docs/known-issues.md](docs/known-issues.md)
+- [knowledge/index.md](knowledge/index.md)
+- [AI-POLICY.md](AI-POLICY.md)

@@ -6,13 +6,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alchemux"
-version = "0.1.6"
+version = "0.1.7"
 description = "CLI wrapper for yt-dlp & FFmpeg with cloud upload optionality"
 readme = "README.md"
 license = { text = "AGPL-3.0" }
 requires-python = ">=3.12"
 dependencies = [
-    "yt-dlp>=2026.8.19",
+    "yt-dlp>=2026.10.26",
     "python-dotenv>=1.0.0",
     "mutagen>=1.47.0",
     "typer>=0.12.0",
