@@ -68,6 +68,8 @@ For full reference, read:
 | `alchemux --gcp "URL"` | Upload to GCP (one-time override) |
 | `alchemux --local "URL"` | Local storage only (one-time override) |
 | `alchemux --plain ...` | No colors (useful for capture) |
+| `alchemux doctor` | Diagnose config/FFmpeg; ends with a debug CTA |
+| `alchemux debug` | Write a local allowlisted bundle; follow [docs/debug.md](../docs/debug.md) before filing |
 | `alchemux --help` / `alchemux --version` | Always work (no config) |
 | `alchemux batch ...` | Multiple URLs (non-interactive when prereqs met) |
 

@@ -6,13 +6,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alchemux"
-version = "0.1.7"
+version = "0.1.8"
 description = "CLI wrapper for yt-dlp & FFmpeg with cloud upload optionality"
 readme = "README.md"
 license = { text = "AGPL-3.0" }
 requires-python = ">=3.12"
 dependencies = [
     "yt-dlp>=2026.10.26",
+    "yt-dlp-ejs>=0.9.0",
     "python-dotenv>=1.0.0",
     "mutagen>=1.47.0",
     "typer>=0.12.0",
@@ -54,6 +55,11 @@ where = ["backend"]
 
 [tool.setuptools.package-data]
 app = ["templates/*"]
+
+[tool.pytest.ini_options]
+markers = [
+    "live: live network media probes; skipped unless ALCHEMUX_LIVE=1",
+]
 
 [tool.ruff]
 target-version = "py312"

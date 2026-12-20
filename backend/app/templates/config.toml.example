@@ -40,7 +40,7 @@ acceptance_hash = ""   # Acceptance verification hash (auto-set on acceptance)
 # User content root (media outputs). App config stays in the OS config directory.
 # Default at setup: ~/Downloads/Alchemux (OS Downloads folder). Existing configs are not migrated.
 output_dir = "./downloads"
-temp_dir = "./tmp"          # Staging directory for processing
+temp_dir = ".temp"          # Hidden work dir under the config directory
 
 [media.audio]
 # Defaults for "do the work" commands (CLI: --format overrides per-run)
@@ -81,8 +81,8 @@ ytdlp_sidecars = false
 
 # Optional yt-dlp options (env: YTDL_IMPERSONATE, YTDL_COOKIES_FROM_BROWSER, YTDL_FORCE_IPV4, YTDL_AUDIO_FORMAT_SELECTOR, YTDL_PLAYER_CLIENT).
 # [ytdl]
-# audio_format_selector = "best"  # default: combined stream then extract audio; use "ba" for best audio-only
-# player_client = "android,web"   # default YouTube clients (reduces 403); use "default" for yt-dlp stock
+# audio_format_selector = "ba/b"  # default: best audio, then combined fallback
+# player_client = "default"       # default: yt-dlp stock clients; e.g. "android,web" to override
 # impersonate = "chrome"           # --impersonate chrome; may help with blocked requests
 # cookies_from_browser = "chrome"  # At your own risk: browser name only; Alchemux never writes cookies.txt
 # Advanced override (Flatpak / custom profile — set manually; wizards auto-detect a browser name only):

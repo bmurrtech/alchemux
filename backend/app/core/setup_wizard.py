@@ -327,6 +327,7 @@ def interactive_setup_refresh(config: ConfigManager) -> bool:
     Returns:
         True if setup completed successfully
     """
+    initial_pointer = read_config_pointer()
     # Ensure config files exist - always create if missing
     env_exists = config.check_env_file_exists()
     toml_exists = config.check_toml_file_exists()
@@ -798,9 +799,13 @@ def interactive_setup_refresh(config: ConfigManager) -> bool:
         # Invalidate cache
         config._toml_cache = None
 
-    # If user chose a custom config path, ensure final files are there
+    # Copy into the pointer dir only when this setup run relocated config.
+    # A pre-existing pointer must not clobber the live config from a temp/test dir.
     pointer_dir = read_config_pointer()
-    if pointer_dir and pointer_dir.resolve() != config.toml_path.parent.resolve():
+    pointer_changed = pointer_dir is not None and (
+        initial_pointer is None or pointer_dir.resolve() != initial_pointer.resolve()
+    )
+    if pointer_changed and pointer_dir.resolve() != config.toml_path.parent.resolve():
         pointer_dir.mkdir(parents=True, exist_ok=True)
         if config.toml_path.exists():
             shutil.copy2(config.toml_path, pointer_dir / "config.toml")

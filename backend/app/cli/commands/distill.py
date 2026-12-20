@@ -202,8 +202,14 @@ def distill(
 
     # Validate URL
     if not is_valid_url(url):
-        console.print_fracture("scribe", "invalid URL format")
-        raise typer.Exit(code=1)
+        from app.core.fracture_runtime import emit_fracture
+
+        code = emit_fracture(
+            stage="scribe",
+            message="invalid URL format",
+            code="E-USE-INVALID-URL",
+        )
+        raise typer.Exit(code=code)
 
     # Initial process divider
     console.print_phase_header("⟁ SCRYING")
@@ -414,15 +420,22 @@ def distill(
     }
 
     if not media_deps_ok():
+        from app.core.fracture_runtime import emit_fracture
+
         cause = "ffmpeg/ffprobe not found on PATH"
         cmd = detect_ffmpeg_install_command()
-        console.print_fracture("distill", cause)
+        exit_code = emit_fracture(
+            stage="distill",
+            message=cause,
+            code="E-ENV-FFMPEG-MISSING",
+            discriminator="missing",
+        )
         console.err_console.print(format_missing_ffmpeg_message())
         if cmd:
             logger.error(f"{cause}. Install: {cmd}")
         else:
             logger.error(cause)
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=exit_code)
 
     for fmt in formats_to_produce:
         fmt_l = (fmt or "").lower()
@@ -435,7 +448,7 @@ def distill(
         else:
             ext = audio_ext_map.get((fmt or "").lower(), ".mp3")
         filename = base + ext
-        output_path = get_download_path(output_dir, source, filename)
+        output_path = get_download_path(output_dir, filename)
 
         with console.stage_status("vessel", f"preparing {filename}..."):
             pass
@@ -479,22 +492,32 @@ def distill(
                     # Update extension for audio file
                     ext = audio_ext_map.get(audio_fmt.lower(), ".mp3")
                     filename = base + ext
-                    output_path = get_download_path(output_dir, source, filename)
+                    output_path = get_download_path(output_dir, filename)
                     console.console.print(
                         "[green]✓[/green]  Audio extraction succeeded"
                     )
                 else:
+                    from app.core.fracture_runtime import emit_fracture
+
                     cause = _normalize_fracture_cause(error_msg)
                     fractured_entries.append((ext.lstrip(".") or fmt or "file", cause))
-                    console.print_fracture(
-                        "distill",
-                        error_msg or "download failed (video and audio fallback)",
+                    emit_fracture(
+                        stage="distill",
+                        message=error_msg
+                        or "download failed (video and audio fallback)",
+                        exc=getattr(downloader, "last_exception", None),
                     )
                     continue
             else:
+                from app.core.fracture_runtime import emit_fracture
+
                 cause = _normalize_fracture_cause(error_msg)
                 fractured_entries.append((ext.lstrip(".") or fmt or "file", cause))
-                console.print_fracture("distill", error_msg or "download failed")
+                emit_fracture(
+                    stage="distill",
+                    message=error_msg or "download failed",
+                    exc=getattr(downloader, "last_exception", None),
+                )
                 continue
 
         with console.stage_status("attune", "locating output..."):
@@ -577,7 +600,23 @@ def distill(
     if fractured_entries:
         console.print_fractured_box(fractured_entries)
     if fractured_entries and not seal_items:
-        raise typer.Exit(code=1)
+        from app.core.fracture_registry import (
+            CLASS_EXIT,
+            classify_exception,
+            classify_failure,
+            get_spec,
+        )
+
+        last_exc = getattr(downloader, "last_exception", None)
+        if last_exc is not None:
+            code = classify_exception(last_exc).code
+        else:
+            code, _ = classify_failure(fractured_entries[0][1])
+        raise typer.Exit(code=CLASS_EXIT[get_spec(code).fracture_class])
+    if seal_items:
+        from app.core.fracture_runtime import clear_repeat_state
+
+        clear_repeat_state()
 
     # Auto-open folder if enabled
     auto_open_str = config.get("ui.auto_open") or config.get("AUTO_OPEN", "false")
@@ -591,7 +630,10 @@ def distill(
         folder_path = Path(path_for_open).parent
         success = open_folder(folder_path)
         if not success:
+            from app.core.fracture_registry import get_spec
+
+            spec = get_spec("E-ENV-OPEN-FOLDER")
             logger.warning(
-                f"Could not open folder: {folder_path}. "
-                "On Linux, install xdg-utils package for folder opening support."
+                f"{spec.code}: {spec.cause} {spec.next_action} Path: {folder_path}"
             )
+            console.err_console.print(f"{spec.code}: {spec.cause} Path: {folder_path}")

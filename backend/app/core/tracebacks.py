@@ -61,7 +61,7 @@ def install_traceback_handler(debug: bool = False) -> None:
 
 def print_fracture_summary(
     stage: str, error: Exception, console: Optional[Console] = None
-) -> None:
+) -> int:
     """
     Print user-friendly error summary (fracture detected format).
 
@@ -90,9 +90,13 @@ def print_fracture_summary(
                 end_idx = len(error_msg)
             error_msg = error_msg[: idx + len(pattern)] + "***" + error_msg[end_idx:]
 
-    console.print(f"[bold red]<x> {stage} | fracture detected[/bold red]")
-    console.print(f"[red]    cause: {error_msg}[/red]")
+    from app.core.fracture_runtime import emit_fracture
+
+    exit_code = emit_fracture(
+        stage=stage, message=error_msg, console=console, exc=error
+    )
 
     # Hint for debug mode
     if os.getenv("LOG_LEVEL", "").lower() != "debug":
         console.print("[dim]    run with --debug for full traceback[/dim]")
+    return exit_code

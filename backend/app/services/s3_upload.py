@@ -17,7 +17,6 @@ except ImportError:
 
 from app.core.logger import setup_logger, log_error
 from app.core.config_manager import ConfigManager
-from app.utils.file_utils import get_media_folder
 
 logger = setup_logger(__name__)
 
@@ -121,8 +120,7 @@ class S3Uploader:
             client = self._get_client()
 
             # Determine object key (path in bucket)
-            media_folder = get_media_folder(source_type)
-            object_key = f"{media_folder}/{filename}"
+            object_key = filename
 
             # Check if object already exists
             try:

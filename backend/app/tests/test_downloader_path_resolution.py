@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from app.core.config_manager import ConfigManager  # noqa: E402
 from app.core.downloader import MediaDownloader  # noqa: E402
+from app.utils.file_utils import get_download_path, resolve_work_dir  # noqa: E402
 
 
 def test_find_downloaded_file_prefers_expected_ext() -> None:
@@ -52,3 +53,37 @@ def test_find_downloaded_file_prefers_expected_ext() -> None:
         assert resolved is not None
         assert resolved.endswith(".flac")
         assert os.path.basename(resolved) == "artifact.flac"
+
+
+def test_download_path_uses_single_alchemux_folder_under_chosen_dir() -> None:
+    """Sealed files land in <chosen>/alchemux, not youtube/podcast/other folders."""
+    with tempfile.TemporaryDirectory() as tmp:
+        chosen = Path(tmp) / "Movies"
+        path = get_download_path(str(chosen), "clip.flac")
+        assert path == (chosen / "alchemux" / "clip.flac").resolve()
+        assert path.parent.is_dir()
+
+
+def test_legacy_temp_dir_resolves_to_hidden_config_work_dir() -> None:
+    """Legacy ./tmp staging resolves to <config-dir>/.temp, not a visible media folder."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg_dir = Path(tmp) / "cfg"
+        cfg_dir.mkdir()
+        (cfg_dir / ".env").write_text("")
+        (cfg_dir / "config.toml").write_text(
+            "[paths]\n" f'output_dir = "{cfg_dir.as_posix()}"\n' 'temp_dir = "./tmp"\n'
+        )
+        config = ConfigManager(env_path=str(cfg_dir / ".env"))
+        work = resolve_work_dir(config)
+        assert work == (cfg_dir / ".temp").resolve()
+        assert work.is_dir()
+        opts = MediaDownloader(config)._build_ydl_opts("artifact", audio_format="mp3")
+        assert Path(opts["paths"]["temp"]) == work
+
+
+def test_download_path_does_not_nest_alchemux_twice() -> None:
+    """If the chosen output dir is already named alchemux, reuse it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        chosen = Path(tmp) / "alchemux"
+        path = get_download_path(str(chosen), "clip.flac")
+        assert path == (chosen / "clip.flac").resolve()

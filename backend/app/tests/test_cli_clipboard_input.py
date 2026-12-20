@@ -60,7 +60,7 @@ def test_clipboard_unavailable_returns_error_message() -> None:
 
 
 def test_cli_no_url_non_interactive_exits_with_hint() -> None:
-    """Invoke root with no URL and no TTY (CliRunner) → exit 1 and NO_URL_NONINTERACTIVE_MSG."""
+    """Invoke root with no URL and no TTY (CliRunner) → exit 2 and NO_URL_NONINTERACTIVE_MSG."""
     runner = CliRunner()
     with tempfile.TemporaryDirectory() as tmp:
         cfg_dir = Path(tmp) / "cfg"
@@ -69,7 +69,7 @@ def test_cli_no_url_non_interactive_exits_with_hint() -> None:
         env["ALCHEMUX_CONFIG_DIR"] = str(cfg_dir)
 
         result = runner.invoke(app, [], env=env)
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "No URL provided" in result.stdout
 
 

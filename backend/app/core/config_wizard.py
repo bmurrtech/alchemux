@@ -151,9 +151,13 @@ def configure_paths(config: ConfigManager) -> None:
             else:
                 console.print(f"  [red]✗[/red] {error}")
 
-    current_temp = config.get("paths.temp_dir", "./tmp")
+    from app.utils.file_utils import resolve_work_dir
+
+    current_temp = str(resolve_work_dir(config))
     console.print(f"\nCurrent temp directory: {current_temp}")
-    console.print("  [dim]Staging directory for processing[/dim]")
+    console.print(
+        "  [dim]Hidden work directory for staging and local debug files[/dim]"
+    )
 
     if confirm("\nChange temp directory?", default=False) is True:
         new_path = filepath(

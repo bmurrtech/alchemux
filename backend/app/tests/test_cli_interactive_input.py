@@ -55,7 +55,7 @@ def test_is_tty() -> None:
 
 
 def test_acquire_url_no_url_non_tty_exits_with_message() -> None:
-    """No URL and non-TTY must exit with code 1 (no prompts)."""
+    """No URL and non-TTY must exit with usage code 2 (no prompts)."""
     with tempfile.TemporaryDirectory() as tmp:
         cfg_dir = Path(tmp) / "cfg"
         _seed_temp_config(cfg_dir)
@@ -65,7 +65,7 @@ def test_acquire_url_no_url_non_tty_exits_with_message() -> None:
         with patch("app.cli.url_input.is_tty", return_value=False):
             with pytest.raises(typer.Exit) as exc_info:
                 acquire_url(url_arg=None, use_clipboard=False, is_tty=False)
-            assert exc_info.value.exit_code == 1
+            assert exc_info.value.exit_code == 2
 
 
 def test_acquire_url_no_url_no_prereqs_exits_setup_message() -> None:
@@ -100,7 +100,7 @@ def test_acquire_url_clipboard_unavailable_non_tty_exits_message() -> None:
             ):
                 with pytest.raises(typer.Exit) as exc_info:
                     acquire_url(url_arg=None, use_clipboard=True, is_tty=False)
-                assert exc_info.value.exit_code == 1
+                assert exc_info.value.exit_code == 3
 
 
 def test_acquire_url_clipboard_valid_returns_url_and_overrides() -> None:

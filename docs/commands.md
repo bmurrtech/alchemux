@@ -103,6 +103,7 @@ Tip: Run `alchemux` and paste the URL when prompted to avoid shell quoting issue
 | `alchemux setup` | Run interactive setup wizard (first-time setup or reset) |
 | `alchemux config` | Launch interactive config wizard (selective updates) |
 | `alchemux doctor` | Run configuration diagnostics and guided repairs |
+| `alchemux debug` | Collect a local debug bundle and print GitHub issue steps |
 | `alchemux update` | Update yt-dlp to latest stable version |
 | `alchemux batch` | Process multiple URLs from files (TXT/CSV), paste, or playlist |
 | `alchemux scry` | Inspect a media file (ffprobe + embedded tags + companions); technical alias: `inspect` |
@@ -210,6 +211,17 @@ Runs automatic diagnostics to check for common issues:
 
 If issues are found, the doctor offers interactive repair options with automatic backup creation.
 No command-line options needed — the doctor is designed to be simple and automatic.
+Every doctor run ends with a reminder to run `alchemux debug` if you need to report a problem.
+
+### `alchemux debug`
+
+Collect a local allowlisted debug bundle and print GitHub issue reporting steps.
+
+```bash
+alchemux debug
+```
+
+This is not the `--debug` traceback flag. Review the printed bundle before sharing. See [debug.md](debug.md).
 
 ### `alchemux update`
 
@@ -468,8 +480,8 @@ Requires `ffprobe` on PATH (same dependency as distill).
 
 **Root cause (typical):** YouTube’s default player clients / SABR streaming return googlevideo URLs that 403 — this is **not** usually “your IP isn’t residential.” See [CHANGELOG 0.1.6](../CHANGELOG.md#016---2026-08-22) and [KI-003](known-issues.md).
 
-Alchemux defaults YouTube `player_client` to **`android,web`** (env `YTDL_PLAYER_CLIENT` / `[ytdl] player_client`) to reduce those 403s. Set `YTDL_PLAYER_CLIENT=default` to leave yt-dlp’s stock clients unchanged.
+Alchemux leaves YouTube `player_client` on yt-dlp’s stock clients by default. Override with env `YTDL_PLAYER_CLIENT` / `[ytdl] player_client` (for example `android,web`) if a particular client set works better on your network.
 
-Audio extraction still prefers a **combined-format** selector (`best`) over separate audio-only streams. To use best-audio-only instead (e.g. for non-YouTube sources), set in `config.toml` under `[ytdl]`: `audio_format_selector = "ba"`, or env `YTDL_AUDIO_FORMAT_SELECTOR=ba`. Upstream context: [yt-dlp #14680](https://github.com/yt-dlp/yt-dlp/issues/14680), [yt-dlp #12482](https://github.com/yt-dlp/yt-dlp/issues/12482).
+Audio extraction uses `ba/b` (best audio, then combined fallback). Override with `[ytdl] audio_format_selector` or `YTDL_AUDIO_FORMAT_SELECTOR`. Upstream context: [yt-dlp #14680](https://github.com/yt-dlp/yt-dlp/issues/14680), [yt-dlp #12482](https://github.com/yt-dlp/yt-dlp/issues/12482).
 
-If 403s persist: run `alchemux update` (pip installs fall back to `pip install -U yt-dlp`).
+If 403s or “format is not available” persist: run `alchemux update --force`. uv installs without pip fall back to `uv pip install --python <alchemux-python> -U yt-dlp yt-dlp-ejs`. Current yt-dlp also needs a JavaScript runtime on PATH (Deno recommended) so YouTube n-challenges can be solved.

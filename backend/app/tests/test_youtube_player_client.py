@@ -32,12 +32,13 @@ def _downloader(tmpdir: Path, toml: str = "") -> MediaDownloader:
     return MediaDownloader(ConfigManager(env_path=str(cfg / ".env")))
 
 
-def test_ydl_opts_default_youtube_player_client_android_web() -> None:
-    """Default distill opts ask yt-dlp for android then web YouTube clients."""
+def test_ydl_opts_default_youtube_player_client_uses_ytdlp_stock() -> None:
+    """Default distill opts leave yt-dlp stock YouTube client selection in place."""
     with tempfile.TemporaryDirectory() as tmp:
         opts = _downloader(Path(tmp))._build_ydl_opts("artifact", audio_format="mp3")
 
-    assert opts["extractor_args"]["youtube"]["player_client"] == ["android", "web"]
+    assert "extractor_args" not in opts
+    assert opts["format"] == "ba/b"
 
 
 def test_ydl_opts_player_client_env_overrides_default(
@@ -125,3 +126,41 @@ def test_update_falls_back_to_pip_when_ytdlp_self_update_refuses_pip_install() -
     assert pip_calls, "expected pip install fallback after yt-dlp -U refusal"
     assert "--upgrade" in pip_calls[0]
     assert "yt-dlp" in pip_calls[0]
+    assert "yt-dlp-ejs" in pip_calls[0]
+
+
+def test_update_falls_back_to_uv_when_pip_module_missing() -> None:
+    """uv tool environments without pip upgrade yt-dlp via uv pip."""
+    refuse = MagicMock(
+        returncode=1,
+        stdout="",
+        stderr=(
+            "ERROR: You installed yt-dlp with pip or using the wheel from PyPi; "
+            "Use that to update"
+        ),
+    )
+    pip_missing = MagicMock(
+        returncode=1,
+        stdout="",
+        stderr=f"{sys.executable}: No module named pip",
+    )
+    uv_ok = MagicMock(returncode=0, stdout="Installed yt-dlp", stderr="")
+
+    with patch(
+        "app.cli.commands.update.subprocess.run",
+        side_effect=[refuse, pip_missing, uv_ok],
+    ) as run:
+        with patch("shutil.which", return_value="/usr/bin/uv"):
+            ok, msg = _update_ytdlp_stable()
+
+    assert ok is True
+    uv_calls = [
+        call.args[0]
+        for call in run.call_args_list
+        if call.args and call.args[0][:3] == ["/usr/bin/uv", "pip", "install"]
+    ]
+    assert uv_calls, "expected uv pip install fallback when pip is missing"
+    assert "--python" in uv_calls[0]
+    assert sys.executable in uv_calls[0]
+    assert "yt-dlp" in uv_calls[0]
+    assert "yt-dlp-ejs" in uv_calls[0]

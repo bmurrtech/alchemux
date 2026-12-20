@@ -160,3 +160,52 @@ def test_setup_skips_eula_prompt_when_already_accepted(
         assert interactive_setup_refresh(config) is True
 
     assert eula_prompts == 0
+
+
+def test_setup_does_not_overwrite_existing_pointer_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Setup on a temp config dir must not copy over the live pointer target."""
+    monkeypatch.setenv("eula.accepted", "true")
+    with tempfile.TemporaryDirectory() as tmp:
+        live_dir = Path(tmp) / "live"
+        cfg_dir = Path(tmp) / "cfg"
+        output_dir = Path(tmp) / "output"
+        live_dir.mkdir()
+        cfg_dir.mkdir()
+        output_dir.mkdir()
+        live_toml = live_dir / "config.toml"
+        live_toml.write_text('[paths]\noutput_dir = "/keep/live"\n')
+        env_path = cfg_dir / ".env"
+        toml_path = cfg_dir / "config.toml"
+        env_path.write_text("")
+        toml_path.write_text(
+            '[paths]\noutput_dir = "./downloads"\ntemp_dir = "./tmp"\n\n'
+            '[eula]\naccepted = "true"\n'
+        )
+        config = ConfigManager(env_path=str(env_path))
+
+        def confirm(message: str, default: bool = False) -> bool:
+            return False
+
+        def select(message: str, choices: object, default: object = None) -> object:
+            if message == "Output directory":
+                return "custom"
+            return default
+
+        monkeypatch.setattr(
+            "app.core.setup_wizard.read_config_pointer", lambda: live_dir
+        )
+        monkeypatch.setattr("app.core.setup_wizard.confirm", confirm)
+        monkeypatch.setattr("app.core.setup_wizard.select", select)
+        monkeypatch.setattr(
+            "app.core.setup_wizard.filepath", lambda **_kwargs: str(output_dir)
+        )
+        monkeypatch.setattr("app.core.setup_wizard.is_packaged_build", lambda: False)
+        monkeypatch.setattr(
+            "app.core.setup_wizard.check_media_deps",
+            lambda: (SimpleNamespace(found=True), SimpleNamespace(found=True)),
+        )
+
+        assert interactive_setup_refresh(config) is True
+        assert live_toml.read_text() == '[paths]\noutput_dir = "/keep/live"\n'

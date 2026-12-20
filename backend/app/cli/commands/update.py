@@ -132,11 +132,80 @@ def _get_latest_stable_version() -> Optional[str]:
         return None
 
 
+def _manual_update_hints() -> str:
+    """Platform-aware manual update commands for the in-process yt-dlp package."""
+    import shutil
+
+    lines = [
+        f"  uv pip install --python {sys.executable} -U yt-dlp yt-dlp-ejs",
+    ]
+    if sys.platform == "darwin":
+        lines.append("  brew upgrade yt-dlp")
+    elif sys.platform == "win32":
+        lines.append("  winget install --id yt-dlp.yt-dlp -e")
+    else:
+        if shutil.which("apt"):
+            lines.append("  sudo apt update && sudo apt install yt-dlp")
+        elif shutil.which("dnf"):
+            lines.append("  sudo dnf install yt-dlp")
+        elif shutil.which("pacman"):
+            lines.append("  sudo pacman -S yt-dlp")
+        else:
+            lines.append("  python3 -m pip install -U yt-dlp")
+    lines.append(
+        "  Alchemux uses the yt-dlp Python package in its own environment;"
+        " PATH/Homebrew yt-dlp is separate."
+    )
+    return "\n".join(lines)
+
+
+def _uv_upgrade_ytdlp() -> Tuple[bool, Optional[str]]:
+    """Upgrade yt-dlp with uv when pip is unavailable (uv tool / uv venv)."""
+    import shutil
+
+    uv = shutil.which("uv")
+    if not uv:
+        return False, "uv not found on PATH"
+    try:
+        result = subprocess.run(
+            [
+                uv,
+                "pip",
+                "install",
+                "--python",
+                sys.executable,
+                "--upgrade",
+                "yt-dlp",
+                "yt-dlp-ejs",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if result.returncode == 0:
+            output = (result.stdout or result.stderr or "").strip()
+            return True, output or "yt-dlp upgraded via uv"
+        err = (result.stderr or result.stdout or "").strip()
+        return False, f"uv upgrade failed: {err}"
+    except subprocess.TimeoutExpired:
+        return False, "uv upgrade timed out (took longer than 3 minutes)"
+    except Exception as e:
+        return False, f"uv upgrade error: {str(e)}"
+
+
 def _pip_upgrade_ytdlp() -> Tuple[bool, Optional[str]]:
     """Upgrade yt-dlp via pip when the self-updater refuses pip/wheel installs."""
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"],
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "--upgrade",
+                "yt-dlp",
+                "yt-dlp-ejs",
+            ],
             capture_output=True,
             text=True,
             timeout=180,
@@ -145,10 +214,15 @@ def _pip_upgrade_ytdlp() -> Tuple[bool, Optional[str]]:
             output = (result.stdout or result.stderr or "").strip()
             return True, output or "yt-dlp upgraded via pip"
         err = (result.stderr or result.stdout or "").strip()
+        if "no module named pip" in err.lower():
+            logger.info("pip missing in this environment; falling back to uv")
+            return _uv_upgrade_ytdlp()
         return False, f"pip upgrade failed: {err}"
     except subprocess.TimeoutExpired:
         return False, "pip upgrade timed out (took longer than 3 minutes)"
     except Exception as e:
+        if "no module named pip" in str(e).lower():
+            return _uv_upgrade_ytdlp()
         return False, f"pip upgrade error: {str(e)}"
 
 
@@ -305,7 +379,7 @@ def update(
             Panel(
                 f"[bold red]✗ Update failed[/bold red]\n\n{message}\n\n"
                 "[dim]You may need to update manually:\n"
-                "  pip install --upgrade yt-dlp[/dim]",
+                f"{_manual_update_hints()}[/dim]",
                 title="Error",
                 border_style="red",
             )

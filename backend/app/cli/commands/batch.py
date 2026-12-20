@@ -51,8 +51,12 @@ def batch() -> None:
     automatically via yt-dlp to reduce rate-limit risk.
     """
     if not is_tty():
+        from app.core.fracture_runtime import emit_fracture
+
         typer.echo(BATCH_REQUIRES_TTY_MSG)
-        raise typer.Exit(code=1)
+        raise typer.Exit(
+            code=emit_fracture(stage="batch", message="no tty", code="E-USE-NO-TTY")
+        )
 
     if not _check_prerequisites():
         typer.echo(SETUP_REQUIRED_MSG)
@@ -365,3 +369,9 @@ def _run_batch_execution(urls: List[str], overrides: dict) -> None:
     typer.echo(
         f"Batch complete: {successes} succeeded, {failures} failed, {total} total."
     )
+    if failures and successes:
+        from app.core.fracture_registry import PARTIAL_BATCH_EXIT
+
+        raise typer.Exit(code=PARTIAL_BATCH_EXIT)
+    if failures and not successes:
+        raise typer.Exit(code=1)

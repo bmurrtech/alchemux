@@ -15,12 +15,12 @@ except ImportError:
 
 from app.core.logger import setup_logger, get_ytdl_logger, log_error
 from app.core.config_manager import ConfigManager
-from app.utils.file_utils import get_ffmpeg_location
+from app.utils.file_utils import get_ffmpeg_location, resolve_work_dir
 
 logger = setup_logger(__name__)
 
-# Proven default against YouTube SABR / default-client 403s (yt-dlp#12482).
-_DEFAULT_YOUTUBE_PLAYER_CLIENTS = ("android", "web")
+# yt-dlp stock clients are the default. Forcing android,web now often yields
+# storyboard-only formats ("Requested format is not available").
 _PLAYER_CLIENT_PASSTHROUGH = frozenset({"", "default", "auto", "off", "none"})
 
 
@@ -30,10 +30,10 @@ def _resolve_youtube_player_clients(
     """
     Resolve YouTube player_client list from config/env.
 
-    Returns None when yt-dlp should use its own defaults (escape hatch).
+    Returns None when yt-dlp should use its own defaults.
     """
     if raw is None:
-        return list(_DEFAULT_YOUTUBE_PLAYER_CLIENTS)
+        return None
     text = raw.strip().lower()
     if text in _PLAYER_CLIENT_PASSTHROUGH:
         return None
@@ -53,6 +53,7 @@ class MediaDownloader:
         """
         self.config = config
         self.ytdl_logger = get_ytdl_logger(logger)
+        self.last_exception: Optional[BaseException] = None
 
     def _get_audio_format(self, audio_format: Optional[str] = None) -> str:
         """
@@ -131,7 +132,7 @@ class MediaDownloader:
         home_dir = self.config.get("paths.output_dir") or self.config.get(
             "DOWNLOAD_PATH", "./downloads"
         )
-        temp_dir = self.config.get("TEMP_PATH", "./temp")
+        temp_dir = str(resolve_work_dir(self.config))
         if os.path.isabs(output_path):
             p = Path(output_path)
             stem = p.name
@@ -215,17 +216,18 @@ class MediaDownloader:
             audio_fmt = self._get_audio_format(audio_format)
             if flac_flag:
                 audio_fmt = "flac"
-            # Format selector for audio extraction. Default "best" reduces YouTube CDN 403s by requesting
-            # a single combined stream then extracting audio; "ba" requests best audio-only (more 403-prone).
-            # See: https://github.com/yt-dlp/yt-dlp/issues/14680
+            # Audio selector: YouTube often has no pre-merged "best" format.
+            # ba/b picks best audio, then falls back to a combined stream.
             audio_selector = (
                 os.getenv("YTDL_AUDIO_FORMAT_SELECTOR")
-                or self.config.get("ytdl.audio_format_selector", "best")
-                or "best"
+                or self.config.get("ytdl.audio_format_selector", "ba/b")
+                or "ba/b"
             )
-            opts["format"] = (
-                "best" if audio_selector.strip().lower() == "best" else "ba"
-            )
+            selector = audio_selector.strip().lower()
+            if selector in ("best", "ba", "ba/b", "bestaudio/best"):
+                opts["format"] = "ba/b"
+            else:
+                opts["format"] = audio_selector.strip()
             opts["extractaudio"] = True
             opts["audioformat"] = audio_fmt
             # Explicitly prevent video processing
@@ -324,8 +326,8 @@ class MediaDownloader:
             opts["force_ipv4"] = True
             logger.debug("yt-dlp force_ipv4 set (from config/env)")
 
-        # YouTube player_client: default android,web mitigates SABR/default-client 403s.
-        # Override: YTDL_PLAYER_CLIENT / ytdl.player_client; use "default" for yt-dlp stock.
+        # YouTube player_client: default leaves yt-dlp stock clients in place.
+        # Override: YTDL_PLAYER_CLIENT / ytdl.player_client (e.g. android,web).
         player_client_raw = os.getenv("YTDL_PLAYER_CLIENT")
         if player_client_raw is None:
             cfg_pc = self.config.get("ytdl.player_client")
@@ -410,6 +412,7 @@ class MediaDownloader:
         Returns:
             Tuple of (success, file_path, error_message)
         """
+        self.last_exception = None
         # Build yt-dlp options
         ydl_opts = self._build_ydl_opts(
             output_path,
@@ -476,7 +479,35 @@ class MediaDownloader:
                 return False, None, error_msg
 
         except Exception as e:
+            self.last_exception = e
             error_msg = str(e)
+            format_unavailable = (
+                "requested format is not available" in error_msg.lower()
+            )
+            if format_unavailable:
+                logger.warning(
+                    "Requested format unavailable; retrying with yt-dlp stock clients"
+                )
+                try:
+                    ydl_opts_retry = ydl_opts.copy()
+                    ydl_opts_retry.pop("extractor_args", None)
+                    if not video_format:
+                        ydl_opts_retry["format"] = "ba/b"
+                    with yt_dlp.YoutubeDL(ydl_opts_retry) as ydl_retry:
+                        ydl_retry.download([url])
+                    file_path = self._find_downloaded_file(
+                        output_path,
+                        downloaded_files,
+                        ydl_opts_retry,
+                        expected_ext,
+                    )
+                    if file_path and Path(file_path).exists():
+                        logger.info(f"Stock-client retry succeeded: {file_path}")
+                        return True, file_path, None
+                except Exception as retry_error:
+                    logger.debug(f"Stock-client retry failed: {retry_error}")
+                    error_msg = str(retry_error)
+
             # If 403 error on audio-only download, try alternative audio formats as fallback
             if not video_format and (
                 "403" in error_msg.lower() or "forbidden" in error_msg.lower()
@@ -484,9 +515,9 @@ class MediaDownloader:
                 logger.warning(
                     "403 error on primary audio format, trying alternative audio formats..."
                 )
-                # Try specific audio format IDs in order: m4a (140), lower quality m4a (139), webm opus (251)
-                # These are common YouTube audio-only formats
-                fallback_formats = ["140", "139", "251"]
+                # YouTube format IDs are now often suffixed (251-19); bare 140/139/251
+                # fail with "Requested format is not available". Retry the audio selector.
+                fallback_formats = ["ba/b", "bestaudio/best"]
                 for fmt_id in fallback_formats:
                     try:
                         ydl_opts_fallback = ydl_opts.copy()

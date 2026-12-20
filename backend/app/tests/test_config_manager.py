@@ -171,6 +171,37 @@ class TestGetConfigLocationPriority:
                 # Should be under platformdirs user config
                 assert "alchemux" in str(result).lower() or "Alchemux" in str(result)
 
+    def test_stale_pointer_falls_back_to_os_config_even_in_source_dev(self):
+        """A missing pointer target should use the OS config dir, not cwd/repo .env."""
+        env_without_config = {
+            k: v for k, v in os.environ.items() if k != "ALCHEMUX_CONFIG_DIR"
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os_config = Path(tmpdir) / "os_config"
+            os_config.mkdir()
+            pointer_file = Path(tmpdir) / "config_path.txt"
+            pointer_file.write_text("/nonexistent/config/directory")
+
+            with mock.patch.dict(os.environ, env_without_config, clear=True):
+                with mock.patch(
+                    "app.core.config_manager.read_config_pointer", return_value=None
+                ):
+                    with mock.patch(
+                        "app.core.config_manager.get_pointer_file_path",
+                        return_value=pointer_file,
+                    ):
+                        with mock.patch(
+                            "app.core.config_manager._is_source_dev", return_value=True
+                        ):
+                            with mock.patch(
+                                "app.core.config_manager.get_user_config_dir",
+                                return_value=os_config,
+                            ):
+                                result = get_config_location()
+
+            assert result == os_config / ".env"
+
 
 class TestConfigManager:
     """Tests for ConfigManager class."""

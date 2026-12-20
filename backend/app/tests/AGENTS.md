@@ -35,6 +35,7 @@ A **seam** is the public boundary you observe. Before adding tests, list the sea
 | Companion info file | `write_companion_info_file` / `maybe_write_companion_info_file` / `parse_cloud_object_url`, `download.info_file` / setup + config Download Settings | ADR 0008 / FR-9 / FR-10 cloud URL; no network |
 | Scry / inspect | `summarize_probe`, `scry_file`, `list_media_under`, `dispatch_from_argv` | Mock ffprobe / subprocess; no real media required |
 | Batch / URL input | batch parsers + mocked InquirerPy/pyperclip/yt-dlp | System boundaries only |
+| Debug reporting | fracture registry, `alchemux debug` / `doctor` CliRunner | No live network; live probes use `@pytest.mark.live` |
 
 **Mock only at system boundaries** (TTY prompts, clipboard, yt-dlp network, package-manager presence). Do not mock internal collaborators you own.
 
@@ -142,6 +143,13 @@ Even in verbose mode, never print values for keys containing `KEY`, `SECRET`, `T
 | `test_ux_polish.py` | WSL paths, FFmpeg hints, technical terms, log levels, quiet errors |
 | `test_media_embed_enrichment.py` | Thumbnail/chapter yt-dlp opts, Layer-2, companion info file (+ Cloud Object URL), shared 429/402 advice, cookie opt-in (PRD 012 / ADR 0008) |
 | `test_scry.py` | Scry/inspect summary, health, companions, cloud URL parse, mocked ffprobe, `--json` dispatch |
+| `test_debug_reporting.py` | Fracture CTA policy, debug bundle writer, doctor CTA |
+| `test_fracture_classify.py` | Typed exception classification table and KI coverage |
+| `test_debug_cli_seam.py` | CLI exit codes, `--plain`, `NO_COLOR` |
+| `test_debug_privacy.py` | Canaries, fail-closed scan, URL budget, overwrite |
+| `test_debug_repeat_state.py` | Repeat window, TTL, corrupt state, environment limits |
+| `test_local_failure_fixtures.py` | Local HTTP, missing FFmpeg, SIGINT, unwritable dir |
+| `test_live_media_probe.py` | Opt-in live probes (`ALCHEMUX_LIVE=1`) |
 
 ### PRD7 expectations (config)
 

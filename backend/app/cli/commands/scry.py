@@ -228,8 +228,25 @@ def _run_scry(
     try:
         report, probe = scry_file(path)
     except ScryError as e:
-        console.print_fracture(_fracture_stage(console), str(e))
-        raise typer.Exit(code=1) from e
+        from app.core.fracture_runtime import emit_fracture
+
+        message = str(e)
+        code = (
+            "E-ENV-FFMPEG-MISSING"
+            if "ffprobe not found" in message.lower()
+            else "E-KI-FFMPEG-EXIT"
+        )
+        raise typer.Exit(
+            code=emit_fracture(
+                stage=_fracture_stage(console),
+                message=message,
+                code=code,
+                discriminator="missing"
+                if code == "E-ENV-FFMPEG-MISSING"
+                else "nonzero_exit",
+                console=console.err_console,
+            )
+        ) from e
 
     if raw or as_json:
         payload: dict[str, Any]

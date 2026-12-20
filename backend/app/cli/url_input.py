@@ -213,8 +213,16 @@ def acquire_url(
                     raise typer.Exit(130)
                 overrides = _interactive_overrides_prompt()
                 return url, overrides
+            from app.core.fracture_runtime import emit_fracture
+
             typer.echo(CLIPBOARD_UNSUPPORTED_MSG)
-            raise typer.Exit(1)
+            raise typer.Exit(
+                emit_fracture(
+                    stage="scribe",
+                    message=CLIPBOARD_UNSUPPORTED_MSG,
+                    code="E-ENV-CLIPBOARD",
+                )
+            )
         if not validate_url_like(content):
             typer.echo(CLIPBOARD_NOT_URL_MSG)
             if is_tty:
@@ -252,8 +260,16 @@ def acquire_url(
 
     # No URL, no clipboard
     if not is_tty:
+        from app.core.fracture_runtime import emit_fracture
+
         typer.echo(NO_URL_NONINTERACTIVE_MSG)
-        raise typer.Exit(1)
+        raise typer.Exit(
+            emit_fracture(
+                stage="scribe",
+                message=NO_URL_NONINTERACTIVE_MSG,
+                code="E-USE-NO-TTY",
+            )
+        )
     if not _check_prerequisites():
         typer.echo(SETUP_REQUIRED_MSG)
         raise typer.Exit(1)

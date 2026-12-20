@@ -14,25 +14,9 @@ from app.core.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def get_media_folder(source_type: str) -> str:
-    """
-    Get folder name for organizing files by source type.
-
-    Args:
-        source_type: Source type (youtube, facebook, etc.)
-
-    Returns:
-        Folder name for organization
-    """
-    mapping = {
-        "youtube": "youtube",
-        "facebook": "facebook",
-        "soundcloud": "soundcloud",
-        "spotify": "spotify",
-        "apple_podcasts": "podcasts",
-        "unknown": "other",
-    }
-    return mapping.get(source_type, "other")
+ALCHEMUX_MEDIA_DIR = "alchemux"
+ALCHEMUX_WORK_DIR = ".temp"
+_LEGACY_TEMP_DIRS = frozenset({"./tmp", "./temp", "tmp", "temp", ".tmp"})
 
 
 def ensure_directory(path: str) -> Path:
@@ -51,26 +35,56 @@ def ensure_directory(path: str) -> Path:
     return path_obj
 
 
-def get_download_path(base_path: str, source_type: str, filename: str) -> Path:
+def get_download_path(base_path: str, filename: str) -> Path:
     """
-    Get full download path for a file, organized by source type.
+    Get full download path under a single alchemux folder at the chosen output dir.
 
-    Args:
-        base_path: Base download directory
-        source_type: Source type (youtube, facebook, etc.)
-        filename: Filename
-
-    Returns:
-        Full Path object for the file
+    If the chosen path is already named alchemux, files stay in that folder.
     """
     base = ensure_directory(base_path)
-    media_folder = get_media_folder(source_type)
-    folder = base / media_folder
+    folder = (
+        base if base.name.lower() == ALCHEMUX_MEDIA_DIR else base / ALCHEMUX_MEDIA_DIR
+    )
     ensure_directory(str(folder))
 
     file_path = folder / filename
     logger.debug(f"Download path: {file_path}")
     return file_path
+
+
+def resolve_work_dir(config) -> Path:
+    """
+    Hidden work directory for yt-dlp staging and future local debug artifacts.
+
+    Persistent configs default to <config-dir>/.temp. Legacy ./tmp and ./temp
+    values resolve to that hidden default so media folders stay clean.
+    """
+    raw = config.get("paths.temp_dir") or config.get("TEMP_PATH") or ""
+    text = str(raw).strip()
+    env_path = getattr(config, "env_path", None)
+    env_ok = env_path is not None and Path(env_path) != Path(os.devnull)
+
+    if text and text not in _LEGACY_TEMP_DIRS:
+        path = Path(text).expanduser()
+        if not path.is_absolute():
+            base = Path(env_path).parent if env_ok else Path.cwd()
+            path = base / path
+        return ensure_directory(str(path))
+
+    if env_ok:
+        return ensure_directory(str(Path(env_path).parent / ALCHEMUX_WORK_DIR))
+
+    output_dir = config.get("paths.output_dir") or config.get("DOWNLOAD_PATH")
+    if output_dir:
+        base = Path(output_dir).expanduser()
+        folder = (
+            base
+            if base.name.lower() == ALCHEMUX_MEDIA_DIR
+            else base / ALCHEMUX_MEDIA_DIR
+        )
+        return ensure_directory(str(folder / ALCHEMUX_WORK_DIR))
+
+    return ensure_directory(str(Path.cwd() / ALCHEMUX_WORK_DIR))
 
 
 def detect_source_type(url: str) -> str:

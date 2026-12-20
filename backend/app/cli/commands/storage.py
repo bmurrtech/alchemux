@@ -40,7 +40,9 @@ def storage_status(
 
     # Get paths
     output_dir = config_manager.get("paths.output_dir", str(get_default_output_dir()))
-    temp_dir = config_manager.get("paths.temp_dir", "./tmp")
+    from app.utils.file_utils import resolve_work_dir
+
+    temp_dir = str(resolve_work_dir(config_manager))
 
     # Get storage policy
     fallback = config_manager.get("storage.fallback", "local")

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8] — 2026-12-19
+
+Patch: local debug reporting, fracture codes, YouTube/yt-dlp-ejs distill defaults, and config/doctor fixes.
+
+### Added
+
+- `alchemux debug` collects a local allowlisted report bundle and prints a short GitHub issue URL; `alchemux doctor` ends with a CTA to run it
+- Fracture codes and class exit codes for handled failures; unexpected errors print `E-INT-UNEXPECTED` and a debug CTA
+- Environment-limit codes `E-USE-NO-TTY`, `E-ENV-CLIPBOARD`, and `E-ENV-OPEN-FOLDER` for KI-008, KI-009, and KI-010; folder-open failure stays a warning
+- [docs/debug.md](docs/debug.md) human and agent filing steps; GitHub bug issue form
+- README pointers to `alchemux debug` and [docs/debug.md](docs/debug.md)
+
+### Fixed
+
+- `alchemux doctor` repair menu crashed with `checkbox() got an unexpected keyword argument 'default'`
+- A stale config pointer no longer switches config to the source-dev repo `.env` based on terminal cwd; fallback stays on the OS config dir
+- `alchemux --version` / `-v` no longer loads config (or prints stale-pointer warnings)
+- Doctor pointer repair now offers the OS config directory as the default, a custom path, and the current config directory as a third unchecked option
+- Setup no longer copies a temp/test config over the live pointer target when the pointer did not change
+
+### Changed
+
+- Distill writes into a single `alchemux` folder under the chosen output dir instead of source-named folders (`youtube`, `podcasts`, `other`, …)
+- yt-dlp staging uses a hidden `<config-dir>/.temp` work dir; legacy `./tmp` / `./temp` no longer create a visible `temp` folder beside sealed media
+- Corrupt or unreadable media inspected with `alchemux scry` now prints `E-KI-FFMPEG-EXIT` instead of an unexpected-internal debug CTA
+- YouTube distill defaults to yt-dlp stock clients and `ba/b` instead of `android,web` + `best`, which now fails with “Requested format is not available”
+- YouTube downloads on current yt-dlp need the `yt-dlp-ejs` solver scripts (and a JS runtime such as Deno); without them n-challenge solving fails and streams can 403
+- HTTP 403 audio fallback retries `ba/b` instead of bare format IDs `140`/`139`/`251`, which YouTube now suffixes (`251-19`)
+- `alchemux update` upgrades in-process yt-dlp with `uv` when `pip` is missing, and prints platform update hints (`brew` / `apt`/`dnf`/`pacman` / `winget`)
+
 ## [0.1.7] — 2026-11-04
 
 Patch: raise yt-dlp floor for current stable, document Oct 2026 Brotli triage for the default install path, and land agent-ops scaffold.
@@ -147,7 +177,9 @@ UX polish release: quieter failures by default, guided FFmpeg checks in setup, O
 - Optional S3 / GCP upload, config doctor, video download support
 - Agent-oriented docs (`backend/AGENTS.md`) and contributor guide
 
-[Unreleased]: https://github.com/bmurrtech/alchemux/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/bmurrtech/alchemux/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/bmurrtech/alchemux/compare/v0.1.7...v0.1.8
+[0.1.7]: https://github.com/bmurrtech/alchemux/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/bmurrtech/alchemux/compare/v0.1.4...v0.1.6
 [0.1.4]: https://github.com/bmurrtech/alchemux/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/bmurrtech/alchemux/compare/v0.1.2...v0.1.3

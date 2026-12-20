@@ -10,7 +10,7 @@ Alchemux is a terminal-first media CLI (Python 3.12+) wrapping yt-dlp and system
 
 - `backend/app/` — CLI, distill/seal pipeline, cloud, config
 - `backend/app/tests/` — pytest suite
-- `docs/` — install, commands, configs, known issues
+- `docs/` — install, commands, configs, known issues, debug reporting
 - `docs/adr/` — architecture decision records (catalog stub in `docs/adr/index.md`)
 - `knowledge/` — OKF index; glossary lives in CONTEXT.md
 - `.scratch/` — local untracked agent dumps only (`diagrams/`, `adr-optics/`; gitignored)
@@ -26,7 +26,7 @@ prek install --install-hooks
 
 Alternate (editable without sync): `uv pip install -e .` then install pytest / use `uv run --group dev …`.
 
-System FFmpeg (`ffmpeg` + `ffprobe` on PATH) required for real runs. See [docs/install.md](docs/install.md), [CONTRIBUTING.md](CONTRIBUTING.md).
+System FFmpeg (`ffmpeg` + `ffprobe` on PATH) required for real runs. YouTube on current yt-dlp also needs `yt-dlp-ejs` (declared dependency) and a JS runtime on PATH (Deno recommended). See [docs/install.md](docs/install.md), [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Validation
 
@@ -74,7 +74,7 @@ When cutting a version (authorized `version` + channel; tag `v<version>`):
 
 - Never hardcode credentials, tokens, or cloud keys.
 - Mask secrets in logs and error output.
-- Dependency / Oct 2026 Brotli triage: [docs/known-issues.md — Dependency security](docs/known-issues.md#dependency-security-oct-2026). Default install omits optional Brotli; keep system FFmpeg current.
+- Dependency / Oct 2026 Brotli triage: [docs/known-issues.md — Dependency security](docs/known-issues.md#dependency-security-oct-2026). Default install is `yt-dlp` + `yt-dlp-ejs` and omits optional Brotli; keep system FFmpeg current.
 
 ## Testing
 
@@ -87,6 +87,7 @@ _Stub — populate via tdd / coverage skills as tests gain OKF IDs._
 - [README.md](README.md)
 - [CHANGELOG.md](CHANGELOG.md)
 - [docs/commands.md](docs/commands.md)
+- [docs/debug.md](docs/debug.md)
 - [docs/known-issues.md](docs/known-issues.md)
 - [knowledge/index.md](knowledge/index.md)
 - [AI-POLICY.md](AI-POLICY.md)

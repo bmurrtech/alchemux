@@ -616,12 +616,10 @@ class ArcaneConsole:
             stage: Stage name where error occurred
             cause: Error cause/message
         """
-        # Translate stage if needed
+        from app.core.fracture_runtime import emit_fracture
+
         display_stage = self._translate_stage(stage)
-        self.err_console.print(
-            f"⟬×⟭ {display_stage} | fracture detected", style=self.colors["error"]
-        )
-        self.err_console.print(f"    └─ cause: {cause}", style=self.colors["error"])
+        emit_fracture(stage=display_stage, message=cause, console=self.err_console)
 
     def print_banner(self) -> None:
         """

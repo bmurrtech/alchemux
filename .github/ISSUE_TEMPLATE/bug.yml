@@ -1,0 +1,35 @@
+name: Bug report
+description: Report an Alchemux failure after reviewing a local debug bundle
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Alchemux version
+      description: Output of alchemux --version
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and architecture
+    validations:
+      required: true
+  - type: input
+    id: fracture_code
+    attributes:
+      label: Fracture code
+      description: Example E-INT-UNEXPECTED or E-KI-HTTP-403
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: One-line summary. Do not paste secrets or full logs.
+    validations:
+      required: true
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Debug bundle
+      description: Attach the reviewed local bundle after running alchemux debug.

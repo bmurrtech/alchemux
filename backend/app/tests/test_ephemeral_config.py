@@ -14,7 +14,7 @@ from app.core.config_manager import EphemeralConfig
 def test_ephemeral_config_returns_download_dir_for_paths() -> None:
     cfg = EphemeralConfig("/tmp/amx-out")
     assert cfg.get("paths.output_dir") == "/tmp/amx-out"
-    assert cfg.get("paths.temp_dir") == "/tmp/amx-out"
+    assert cfg.get("paths.temp_dir") == "/tmp/amx-out/.temp"
 
 
 def test_ephemeral_config_storage_local() -> None:

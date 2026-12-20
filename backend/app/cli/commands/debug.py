@@ -1,62 +1,86 @@
 """
-Debug command - Toggle debug mode in config.toml.
+Debug command - collect a local report bundle for GitHub issue filing.
 """
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
 
 import typer
 from rich.console import Console
 
-from app.core.config_manager import ConfigManager
-from app.core.logger import resolve_config_log_level
+from app.core.debug_bundle import AI_POINTER, BundleEmitError, write_debug_artifacts
 
-console = Console()
+
+def _console(plain: bool) -> Console:
+    return Console(no_color=plain, force_terminal=not plain)
+
+
+def _gh_authenticated() -> bool:
+    gh = shutil.which("gh")
+    if not gh:
+        return False
+    try:
+        result = subprocess.run(
+            [gh, "auth", "status"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return result.returncode == 0
+    except Exception:
+        return False
 
 
 def debug_command(
     plain: bool = typer.Option(False, "--plain", help="Disable colors and animations"),
 ) -> None:
     """
-    Toggle debug mode.
+    Collect a local debug bundle and print GitHub issue reporting steps.
 
-    Enables or disables debug mode with full tracebacks.
-    The setting is saved to config.toml (`logging.level` + `logging.debug` alias).
+    Distinct from the --debug one-run traceback override.
     """
-    config = ConfigManager()
-
-    # Ensure config files exist
-    if not config.check_env_file_exists():
-        config._create_env_from_example()
-    if not config.check_toml_file_exists():
-        config._create_toml_from_example()
-
+    out = _console(plain)
     try:
-        current_level = resolve_config_log_level(
-            level=config.get("logging.level"),
-            debug=config.get("logging.debug"),
-            verbose=config.get("logging.verbose"),
-        )
-        currently_debug = current_level == "debug"
+        bundle_path, issue_path, url = write_debug_artifacts()
+    except BundleEmitError as exc:
+        out.print(f"Debug report refused: {exc}")
+        raise typer.Exit(code=70) from exc
 
-        if currently_debug:
-            config.set("logging.level", "warning")
-            config.set("logging.debug", "false")
-            config.set("logging.verbose", "false")
-            status = "deactivated"
-        else:
-            config.set("logging.level", "debug")
-            config.set("logging.debug", "true")
-            config.set("logging.verbose", "false")
-            status = "activated"
+    issue_text = issue_path.read_text(encoding="utf-8")
+    tty = sys.stdout.isatty()
+    if tty and _gh_authenticated():
+        out.print("Preview of the public issue body:")
+        out.print(issue_text)
+        confirmed = typer.confirm("Create this GitHub issue now?", default=False)
+        if confirmed:
+            gh = shutil.which("gh")
+            result = subprocess.run(
+                [
+                    gh,
+                    "issue",
+                    "create",
+                    "--body-file",
+                    str(issue_path),
+                    "--title",
+                    issue_text.splitlines()[0].replace("Title: ", "")[:80],
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0:
+                sys.stdout.write((result.stdout or "").strip() + "\n")
+            else:
+                out.print("gh issue create failed; use the URL below.")
 
-        console.print()
-        console.print(f"[green]✓[/green] Debug mode {status}")
-        console.print(
-            "[dim]logging.level = "
-            f"{'debug' if status == 'activated' else 'warning'}[/dim]"
-        )
-        console.print(f"[dim]Configuration saved to: {config.toml_path}[/dim]")
-        console.print()
-    except Exception as e:
-        console.print()
-        console.print(f"[red]✗[/red] Failed to update configuration: {e}")
-        console.print()
-        raise typer.Exit(code=1)
+    sys.stdout.write(f"{bundle_path}\n")
+    sys.stdout.write(f"{issue_path}\n")
+    sys.stdout.write(f"{url}\n")
+    out.print("1. Review the bundle and issue.md. Do not share secrets.")
+    out.print("2. Open the URL above, or let an agent follow docs/debug.md.")
+    out.print("3. Attach the bundle only after you have reviewed it.")
+    out.print(AI_POINTER)

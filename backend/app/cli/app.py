@@ -40,6 +40,20 @@ def get_app_name() -> str:
 
 APP_NAME = get_app_name()
 
+
+def _command_plain_flag(command: str) -> bool:
+    """True when --plain appears after a stolen command token."""
+    try:
+        idx = sys.argv.index(command)
+    except ValueError:
+        return False
+    rest = sys.argv[idx + 1 :]
+    if "--help" in rest or "-h" in rest:
+        typer.echo(f"Usage: alchemux {command} [--plain]")
+        raise typer.Exit()
+    return "--plain" in rest
+
+
 # Create root app with dynamic name
 app = typer.Typer(
     name=APP_NAME,
@@ -68,7 +82,7 @@ app.command("scry", help="Inspect a media file (embedded tags, streams, companio
 app.command("inspect", hidden=True)(scry.inspect)
 
 # Import and register config command
-from app.cli.commands import config, update, doctor, batch  # noqa: E402
+from app.cli.commands import config, update, doctor, batch, debug  # noqa: E402
 
 # Config is now a Typer sub-app with subcommands (show, mv) + wizard default
 app.add_typer(
@@ -77,6 +91,9 @@ app.add_typer(
 # Doctor command (standalone, moved from config doctor)
 app.command("doctor", help="Run configuration diagnostics and guided repairs")(
     doctor.doctor
+)
+app.command("debug", help="Collect a local debug bundle and print issue steps")(
+    debug.debug_command
 )
 # Update command for yt-dlp
 app.command("update", help="Update yt-dlp to latest stable version")(update.update)
@@ -87,7 +104,8 @@ app.command("batch", help="Process multiple URLs from files, paste, or playlist"
 
 # Note: Removed commands per simplified CLI design (pm/notes/simplified-cli-design.md):
 # - audio-format, video-format: Use `alchemux config` wizard instead
-# - debug, verbose, plain: Use flags (--debug, --verbose, --plain) or `alchemux config` wizard
+# - verbose, plain: Use flags (--verbose, --plain) or `alchemux config` wizard
+# - debug command is the report harness; --debug remains the traceback override
 # - storage: Use `alchemux config` wizard instead
 
 
@@ -219,6 +237,7 @@ def main(
             "setup",
             "config",
             "doctor",
+            "debug",
             "update",
             "batch",
             "distill",
@@ -259,7 +278,12 @@ def main(
         if url == "doctor":
             from app.cli.commands.doctor import doctor
 
-            doctor()
+            doctor(plain=_command_plain_flag("doctor") or plain)
+            return
+        if url == "debug":
+            from app.cli.commands.debug import debug_command
+
+            debug_command(plain=_command_plain_flag("debug") or plain)
             return
         if url == "update":
             from app.cli.commands.update import update

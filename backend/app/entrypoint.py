@@ -145,6 +145,13 @@ def main() -> None:
     original_argv = list(sys.argv)
     sys.argv = normalize_argv(sys.argv)
 
+    # Help/version only: no config load (avoids stale-pointer warnings on -v)
+    if _only_help_or_version(sys.argv):
+        from app.cli.app import app
+
+        app()
+        return
+
     # Apply config.toml [logging] early unless CLI already set env
     if "--debug" in sys.argv:
         os.environ["LOG_LEVEL"] = "debug"
@@ -218,9 +225,10 @@ def main() -> None:
                 except KeyboardInterrupt:
                     sys.exit(130)
                 except Exception as e:
+                    exit_code = 1
                     if not debug_mode:
-                        print_fracture_summary("config", e)
-                    sys.exit(1)
+                        exit_code = print_fracture_summary("config", e)
+                    sys.exit(exit_code)
             else:
                 # `config show|doctor|mv` — dispatch to config Typer sub-app.
                 # Root optional [URL] otherwise consumes "config" and looks for
@@ -235,9 +243,10 @@ def main() -> None:
                 except typer.Exit as e:
                     sys.exit(getattr(e, "exit_code", 0))
                 except Exception as e:
+                    exit_code = 1
                     if not debug_mode:
-                        print_fracture_summary("config", e)
-                    sys.exit(1)
+                        exit_code = print_fracture_summary("config", e)
+                    sys.exit(exit_code)
 
         if "setup" in sys.argv:
             setup_idx = sys.argv.index("setup")
@@ -271,9 +280,10 @@ def main() -> None:
             except typer.Exit as e:
                 sys.exit(getattr(e, "exit_code", 0))
             except Exception as e:
+                exit_code = 1
                 if not debug_mode:
-                    print_fracture_summary("setup", e)
-                sys.exit(1)
+                    exit_code = print_fracture_summary("setup", e)
+                sys.exit(exit_code)
 
         # Scry / inspect: early dispatch so root [URL] does not steal the command.
         for _scry_name in ("scry", "inspect"):
@@ -304,9 +314,10 @@ def main() -> None:
             except typer.Exit as e:
                 sys.exit(getattr(e, "exit_code", 0))
             except Exception as e:
+                exit_code = 1
                 if not debug_mode:
-                    print_fracture_summary(_scry_name, e)
-                sys.exit(1)
+                    exit_code = print_fracture_summary(_scry_name, e)
+                sys.exit(exit_code)
 
         if (
             not _banner_shown
@@ -344,8 +355,9 @@ def main() -> None:
             )
         raise
     except Exception as e:
+        exit_code = 1
         if not debug_mode:
-            print_fracture_summary("main", e)
+            exit_code = print_fracture_summary("main", e)
         if debug_mode:
             raise
-        sys.exit(1)
+        sys.exit(exit_code)

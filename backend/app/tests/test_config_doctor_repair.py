@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from app.core.config_manager import ConfigManager  # noqa: E402
 from app.core.toml_config import read_toml  # noqa: E402
+from app.cli.commands import doctor as doctor_cmd  # noqa: E402
 
 
 def _seed_minimal_config(cfg_dir: Path) -> None:
@@ -165,6 +166,40 @@ def test_arcane_terms_config_precedence():
                 os.environ["ARCANE_TERMS"] = env_backup
             elif "ARCANE_TERMS" in os.environ:
                 del os.environ["ARCANE_TERMS"]
+
+
+def test_doctor_repair_menu_preselects_repairs_with_supported_checkbox_kwarg():
+    """Doctor repair checklist should call checkbox with default_selected, not default."""
+    captured = {}
+
+    def fake_checkbox(**kwargs):
+        captured.update(kwargs)
+        return []
+
+    original = doctor_cmd.checkbox
+    doctor_cmd.checkbox = fake_checkbox
+    try:
+        doctor_cmd._run_repair_menu(
+            config=None,
+            repair_options=doctor_cmd.pointer_repair_options(),
+            issues=[
+                (
+                    "pointer_invalid",
+                    "Pointer file points to non-existent directory",
+                )
+            ],
+        )
+    finally:
+        doctor_cmd.checkbox = original
+
+    assert "default" not in captured
+    assert captured.get("default_selected") == [doctor_cmd.POINTER_REPAIR_OS]
+    labels = [label for _, label in captured.get("choices", [])]
+    assert any(
+        label.startswith("Update pointer to OS config directory [") for label in labels
+    )
+    assert "Update pointer to a custom directory" in labels
+    assert "Update pointer to current config directory" in labels
 
 
 def test_backup_includes_both_files():

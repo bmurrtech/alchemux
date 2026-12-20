@@ -185,6 +185,15 @@ def get_config_location() -> Path:
         logger.debug(f"Using config from pointer file: {config_path}")
         return config_path
 
+    # Stale pointer: stay on the OS config dir next to the pointer file.
+    # Source-dev is cwd-dependent and would otherwise switch config by terminal location.
+    if get_pointer_file_path().exists():
+        user_config = get_user_config_dir() / ".env"
+        logger.debug(
+            f"Pointer target missing; using OS config directory: {user_config}"
+        )
+        return user_config
+
     # Source-dev: only when repo marker (env.example) is present
     if _is_source_dev():
         env_file = find_dotenv()
@@ -459,7 +468,7 @@ class ConfigManager:
                 "eula": {"accepted": False, "accepted_at": "", "acceptance_hash": ""},
                 "paths": {
                     "output_dir": str(get_default_output_dir()),
-                    "temp_dir": "./tmp",
+                    "temp_dir": ".temp",
                 },
                 "media": {
                     "audio": {
@@ -780,7 +789,7 @@ class EphemeralConfig:
     def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
         ephemeral_defaults: Dict[str, str] = {
             "paths.output_dir": self._download_dir,
-            "paths.temp_dir": self._download_dir,
+            "paths.temp_dir": str(Path(self._download_dir) / ".temp"),
             "product.arcane_terms": "true",
             "ARCANE_TERMS": "true",
             "ui.auto_open": "false",
@@ -794,7 +803,7 @@ class EphemeralConfig:
             "media.audio.channels": "1",
             "media.video.enabled": "false",
             "media.video.format": "",
-            "TEMP_PATH": self._download_dir,
+            "TEMP_PATH": str(Path(self._download_dir) / ".temp"),
             "RESTRICT_FILENAMES": "true",
             "download.info_file": "true",
             "download.info_file_format": "md",
@@ -802,8 +811,8 @@ class EphemeralConfig:
             "RETRIES": "3",
             "FORCE_OVERWRITES": "false",
             "FLAC_OVERRIDE": "false",
-            "ytdl.audio_format_selector": "best",
-            "ytdl.player_client": "android,web",
+            "ytdl.audio_format_selector": "ba/b",
+            "ytdl.player_client": "default",
             "ytdl.force_ipv4": "",
         }
         if key in ephemeral_defaults:

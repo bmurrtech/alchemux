@@ -16,6 +16,12 @@ from rich.panel import Panel
 
 from app.cli.output import ArcaneConsole
 from app.cli.prompts import confirm, checkbox, filepath
+from app.cli.commands.doctor import (
+    POINTER_REPAIR_IDS,
+    default_repair_selection,
+    pointer_repair_options,
+    resolve_pointer_repair_target,
+)
 from app.core.config_manager import (
     ConfigManager,
     get_pointer_file_path,
@@ -52,7 +58,7 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
     selected_repairs = checkbox(
         message="Select repairs to apply",
         choices=repair_choices,
-        default_selected=None,
+        default_selected=default_repair_selection(repair_options),
     )
 
     if not selected_repairs or len(selected_repairs) == 0:
@@ -74,7 +80,23 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
 
     # Execute repairs
     repair_success = True
+    pointer_target = resolve_pointer_repair_target(selected_repairs, config)
+    if any(repair_id in POINTER_REPAIR_IDS for repair_id in selected_repairs):
+        if pointer_target is None:
+            repair_success = False
+        else:
+            try:
+                write_config_pointer(pointer_target)
+                console.print(
+                    f"[green]✓[/green] Updated pointer file to {pointer_target}"
+                )
+            except Exception as e:
+                console.print(f"[red]✗[/red] Repair 'fix_pointer' failed: {e}")
+                repair_success = False
+
     for repair_id in selected_repairs:
+        if repair_id in POINTER_REPAIR_IDS:
+            continue
         try:
             if repair_id == "create_config_dir":
                 config_dir = config.env_path.parent
@@ -132,7 +154,9 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
             elif repair_id == "fix_temp_path":
                 from app.cli.prompts import filepath as prompt_filepath
 
-                current_temp = config.get("paths.temp_dir", "./tmp")
+                from app.utils.file_utils import resolve_work_dir
+
+                current_temp = str(resolve_work_dir(config))
                 console.print(f"\nCurrent temp directory: {current_temp}")
                 new_path = prompt_filepath(
                     message="Enter new temp directory path",
@@ -152,13 +176,6 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
                     else:
                         console.print(f"[red]✗[/red] {error}")
                         repair_success = False
-
-            elif repair_id == "fix_pointer":
-                config_dir = config.env_path.parent
-                write_config_pointer(config_dir)
-                console.print(
-                    "[green]✓[/green] Updated pointer to current config directory"
-                )
 
         except Exception as e:
             console.print(f"[red]✗[/red] Repair '{repair_id}' failed: {e}")
@@ -212,7 +229,9 @@ def config_show(
 
     # Output and temp directories
     output_dir = config.get("paths.output_dir", str(get_default_output_dir()))
-    temp_dir = config.get("paths.temp_dir", "./tmp")
+    from app.utils.file_utils import resolve_work_dir
+
+    temp_dir = str(resolve_work_dir(config))
     table.add_row("Output directory", output_dir)
     table.add_row("Temp directory", temp_dir)
 
@@ -324,8 +343,10 @@ def config_doctor(
             repair_options.append(("fix_output_path", "Set new output directory path"))
 
     # Check temp directory
-    temp_dir = config.get("paths.temp_dir", "./tmp")
-    temp_path = Path(temp_dir)
+    from app.utils.file_utils import resolve_work_dir
+
+    temp_path = resolve_work_dir(config)
+    temp_dir = str(temp_path)
     _temp_writable = False
     if temp_path.exists():
         if os.access(temp_path, os.W_OK):
@@ -384,9 +405,7 @@ def config_doctor(
                     f"Pointer file points to non-existent directory: {pointer_target}",
                 )
             )
-            repair_options.append(
-                ("fix_pointer", "Update pointer to current config directory")
-            )
+            repair_options.extend(pointer_repair_options())
     else:
         console.print("[dim]-[/dim] No pointer file (using default config location)")
 

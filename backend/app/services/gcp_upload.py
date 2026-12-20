@@ -20,7 +20,6 @@ except ImportError:
 
 from app.core.logger import setup_logger, log_error
 from app.core.config_manager import ConfigManager
-from app.utils.file_utils import get_media_folder
 
 logger = setup_logger(__name__)
 
@@ -140,8 +139,7 @@ class GCPUploader:
             bucket = client.bucket(self.bucket_name)
 
             # Determine blob path
-            media_folder = get_media_folder(source_type)
-            blob_name = f"{media_folder}/{filename}"
+            blob_name = filename
             blob = bucket.blob(blob_name)
 
             # Check if already exists and marked complete

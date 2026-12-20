@@ -7,6 +7,7 @@ This guide covers installing and running Alchemux using **uv** (recommended) or 
 - **Shell**: Terminal (macOS/Linux) or PowerShell (Windows)
 - **uv**: [Astral’s uv](https://docs.astral.sh/uv/) — install once (see below)
 - **FFmpeg**: **Required.** Alchemux needs `ffmpeg` and `ffprobe` on your system PATH for media conversion. There is no bundled FFmpeg; you must install it for your OS.
+- **Deno** (recommended for YouTube): current yt-dlp solves YouTube JS challenges with a runtime on PATH. Deno 2.3+ is the default; Node 22+ also works.
 
 ---
 

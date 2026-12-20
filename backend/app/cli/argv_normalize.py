@@ -9,6 +9,7 @@ ROOT_COMMANDS = {
     "setup",
     "config",
     "doctor",
+    "debug",
     "update",
     "batch",
     "distill",
@@ -92,9 +93,12 @@ def normalize_argv(argv: list[str]) -> list[str]:
     if not prefix_tokens:
         return argv
 
-    # Do not reorder command invocations.
+    # Do not reorder command invocations, except --plain after debug/doctor.
     first_non_flag = _first_non_flag_token(prefix_tokens)
     if first_non_flag in ROOT_COMMANDS:
+        if first_non_flag in {"debug", "doctor"} and "--plain" in prefix_tokens:
+            rest = [token for token in prefix_tokens if token != "--plain"]
+            return [program, "--plain", *rest, *suffix_tokens]
         return argv
 
     reordered_flags: list[str] = []

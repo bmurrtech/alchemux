@@ -12,13 +12,14 @@ from rich.console import Console
 from rich.panel import Panel
 
 from app.cli.output import ArcaneConsole
-from app.cli.prompts import confirm, checkbox
+from app.cli.prompts import confirm, checkbox, filepath
 from app.core.config_manager import (
     ConfigManager,
-    get_config_location,
     get_default_output_dir,
+    get_user_config_dir,
     write_config_pointer,
 )
+from app.utils.file_utils import validate_output_path as validate_path
 from app.core.toml_config import read_toml
 from app.utils.deps import (
     check_media_deps,
@@ -27,6 +28,73 @@ from app.utils.deps import (
 )
 
 console = Console()
+
+POINTER_REPAIR_OS = "fix_pointer_os"
+POINTER_REPAIR_CUSTOM = "fix_pointer_custom"
+POINTER_REPAIR_CURRENT = "fix_pointer_current"
+POINTER_REPAIR_IDS = {
+    POINTER_REPAIR_OS,
+    POINTER_REPAIR_CUSTOM,
+    POINTER_REPAIR_CURRENT,
+}
+
+
+def pointer_repair_options() -> list[tuple[str, str]]:
+    """Pointer repair choices: OS config dir (default), custom path, current dir."""
+    os_dir = get_user_config_dir()
+    return [
+        (
+            POINTER_REPAIR_OS,
+            f"Update pointer to OS config directory [{os_dir}]",
+        ),
+        (
+            POINTER_REPAIR_CUSTOM,
+            "Update pointer to a custom directory",
+        ),
+        (
+            POINTER_REPAIR_CURRENT,
+            "Update pointer to current config directory",
+        ),
+    ]
+
+
+def default_repair_selection(repair_options: list) -> list[str]:
+    """Preselect repairs, leaving non-default pointer choices unchecked."""
+    skip = {POINTER_REPAIR_CUSTOM, POINTER_REPAIR_CURRENT}
+    return [opt_id for opt_id, _ in repair_options if opt_id not in skip]
+
+
+def resolve_pointer_repair_target(
+    selected_repairs: list, config: ConfigManager
+) -> Path | None:
+    """Pick one pointer target. Custom path wins, then OS dir, then current dir."""
+    selected = set(selected_repairs)
+    if POINTER_REPAIR_CUSTOM in selected:
+        entered = filepath(
+            message="Enter config directory for the pointer",
+            default=str(get_user_config_dir()),
+            only_directories=True,
+            mandatory=False,
+        )
+        if not entered or not str(entered).strip():
+            console.print("[yellow]No custom pointer path entered.[/yellow]")
+            return None
+        is_valid, error = validate_path(str(entered))
+        if not is_valid:
+            console.print(f"[red]✗[/red] {error}")
+            return None
+        target = Path(os.path.abspath(os.path.expanduser(str(entered).strip())))
+        if not target.exists():
+            if confirm(f"Create directory {target}?", default=True) is not True:
+                console.print("[yellow]Pointer repair cancelled.[/yellow]")
+                return None
+            target.mkdir(parents=True, exist_ok=True)
+        return target
+    if POINTER_REPAIR_OS in selected:
+        return get_user_config_dir()
+    if POINTER_REPAIR_CURRENT in selected:
+        return config.env_path.parent
+    return None
 
 
 def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) -> None:
@@ -49,7 +117,7 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
     selected_repairs = checkbox(
         message="Select repairs to apply:",
         choices=[(opt_id, desc) for opt_id, desc in repair_options],
-        default=[opt_id for opt_id, _ in repair_options],  # Select all by default
+        default_selected=default_repair_selection(repair_options),
     )
 
     if not selected_repairs:
@@ -69,7 +137,23 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
 
     # Apply selected repairs
     repair_success = True
+    pointer_target = resolve_pointer_repair_target(selected_repairs, config)
+    if any(repair_id in POINTER_REPAIR_IDS for repair_id in selected_repairs):
+        if pointer_target is None:
+            repair_success = False
+        else:
+            try:
+                write_config_pointer(pointer_target)
+                console.print(
+                    f"[green]✓[/green] Updated pointer file to {pointer_target}"
+                )
+            except Exception as e:
+                console.print(f"[red]✗[/red] Repair 'fix_pointer' failed: {e}")
+                repair_success = False
+
     for repair_id in selected_repairs:
+        if repair_id in POINTER_REPAIR_IDS:
+            continue
         try:
             if repair_id == "create_config_dir":
                 config_dir = config.env_path.parent
@@ -100,15 +184,6 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
                 console.print(
                     f"[green]✓[/green] Set output directory to default: {default_path}"
                 )
-
-            elif repair_id == "fix_pointer":
-                current_config_dir = config.env_path.parent
-                pointer_path = get_config_location()
-                if pointer_path.parent.exists():
-                    write_config_pointer(current_config_dir)
-                    console.print("[green]✓[/green] Updated pointer file")
-                else:
-                    console.print("[yellow]![/yellow]  Could not update pointer file")
 
             else:
                 console.print(f"[yellow]![/yellow]  Unknown repair: {repair_id}")
@@ -257,9 +332,7 @@ def doctor(
                     f"Pointer file points to non-existent directory: {pointer_target}",
                 )
             )
-            repair_options.append(
-                ("fix_pointer", "Update pointer to current config directory")
-            )
+            repair_options.extend(pointer_repair_options())
     else:
         console.print("[dim]-[/dim] No pointer file (using default config location)")
 
@@ -303,4 +376,6 @@ def doctor(
     else:
         console.print("[bold green]All checks passed![/bold green]")
 
+    console.print()
+    console.print("If you need to report a problem, run [cyan]alchemux debug[/cyan].")
     console.print()  # Extra spacing

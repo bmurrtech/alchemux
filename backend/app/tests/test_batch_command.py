@@ -28,11 +28,11 @@ def test_batch_in_help() -> None:
 
 
 def test_batch_requires_tty_exits_with_message() -> None:
-    """When not TTY, batch exits with code 1."""
+    """When not TTY, batch exits with usage code 2."""
     with patch.object(batch_module, "is_tty", return_value=False):
         with pytest.raises(typer.Exit) as exc_info:
             batch_module.batch()
-        assert exc_info.value.exit_code == 1
+        assert exc_info.value.exit_code == 2
 
 
 def test_batch_requires_prereqs_exits_with_setup_message() -> None:
