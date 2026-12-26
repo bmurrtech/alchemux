@@ -215,7 +215,9 @@ def parse_audiocpp_devices_json(raw: str) -> Optional[HardwareInfo]:
         dev_type = str(dev.get("type") or "").strip().lower()
         backend = str(dev.get("backend") or "").strip().lower()
         mem = dev.get("memory")
-        total_b = _int_or_none(mem.get("total_bytes")) if isinstance(mem, dict) else None
+        total_b = (
+            _int_or_none(mem.get("total_bytes")) if isinstance(mem, dict) else None
+        )
         free_b = _int_or_none(mem.get("free_bytes")) if isinstance(mem, dict) else None
 
         if dev_type == "cpu" or backend == "cpu":
@@ -237,7 +239,11 @@ def parse_audiocpp_devices_json(raw: str) -> Optional[HardwareInfo]:
         if (
             best_gpu is None
             or score > best_gpu_score
-            or (score == best_gpu_score and backend == "cuda" and best_gpu["backend"] != "cuda")
+            or (
+                score == best_gpu_score
+                and backend == "cuda"
+                and best_gpu["backend"] != "cuda"
+            )
         ):
             best_gpu = {
                 "backend": backend,
@@ -314,7 +320,9 @@ def pick_tier(
     if hw.backend == "metal":
         if hw.vram_free_bytes is not None:
             metal_need = pair_bytes + max(0, tier_a_margin_bytes)
-            return "A_30B_resident" if hw.vram_free_bytes >= metal_need else "C_small_pair"
+            return (
+                "A_30B_resident" if hw.vram_free_bytes >= metal_need else "C_small_pair"
+            )
         avail_unified = (
             hw.ram_free_bytes
             if hw.ram_free_bytes is not None
@@ -348,7 +356,9 @@ def summary_fits_gpu(hw: HardwareInfo, summary_model_bytes: int) -> bool:
     model_b = max(0, int(summary_model_bytes or 0))
     if hw.backend == "cuda":
         avail_vram = (
-            hw.vram_free_bytes if hw.vram_free_bytes is not None else hw.vram_total_bytes
+            hw.vram_free_bytes
+            if hw.vram_free_bytes is not None
+            else hw.vram_total_bytes
         )
         return avail_vram >= int(model_b * 1.25)
     if hw.backend == "metal":

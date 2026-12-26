@@ -7,9 +7,7 @@ import json
 import subprocess
 from pathlib import Path
 
-_SCRIPT_PATH = (
-    Path(__file__).resolve().parents[3] / "scripts" / "tiered_dep_upgrade.py"
-)
+_SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts" / "tiered_dep_upgrade.py"
 
 
 def _load_module():
@@ -24,7 +22,7 @@ def _load_module():
 
 
 def _lock(pkgs: dict[str, str]) -> str:
-    blocks = ['version = 1\n']
+    blocks = ["version = 1\n"]
     for name in sorted(pkgs):
         blocks.append(f'[[package]]\nname = "{name}"\nversion = "{pkgs[name]}"\n')
     return "\n".join(blocks)

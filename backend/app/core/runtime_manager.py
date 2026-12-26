@@ -227,7 +227,11 @@ def select_runtime_artifact(
     if backend in ("cuda", "metal", "cpu"):
         if backend == "metal" and os_key == "macos" and arch_key == "arm64":
             resolved_backend = "metal"
-        elif backend == "cuda" and os_key in ("linux", "windows") and arch_key == "x86_64":
+        elif (
+            backend == "cuda"
+            and os_key in ("linux", "windows")
+            and arch_key == "x86_64"
+        ):
             resolved_backend = "cuda"
         else:
             resolved_backend = "cpu"
@@ -237,7 +241,9 @@ def select_runtime_artifact(
     target = f"{os_key}-{arch_key}-{resolved_backend}"
     entry = RUNTIME_MANIFEST.get((engine, target), {})
     extras = list(entry.get("extra_archives") or [])
-    total_size = int(entry.get("size") or 0) + sum(int(e.get("size") or 0) for e in extras)
+    total_size = int(entry.get("size") or 0) + sum(
+        int(e.get("size") or 0) for e in extras
+    )
     return {
         "engine": engine,
         "os": os_key,
@@ -346,7 +352,9 @@ def check_llama_cli_compatibility(
 def find_legacy_llama_runtime_dir(runtime_root: PathLike) -> Optional[Path]:
     """Return legacy ``<app_data>/runtimes/llama`` if it exists and is non-empty."""
     root = Path(runtime_root)
-    candidate = root / "llama" if root.name == "runtimes" else root / "runtimes" / "llama"
+    candidate = (
+        root / "llama" if root.name == "runtimes" else root / "runtimes" / "llama"
+    )
     if not candidate.is_dir():
         return None
     try:
@@ -433,7 +441,9 @@ def find_runtime_binary(
         status = describe_runtime_status(
             runtime_root, "llama", metal=metal, backend=backend
         )
-        return status.binary if (status.binary is not None and status.compatible) else None
+        return (
+            status.binary if (status.binary is not None and status.compatible) else None
+        )
 
     override_path, override_err = _resolve_override_binary(engine)
     if override_path is not None:
@@ -662,8 +672,18 @@ def list_audiocpp_loaders(binary: Path, *, timeout: float = 15.0) -> set[str]:
 def find_bundled_silero_vad(binary: Path) -> Optional[Path]:
     """Locate ``silero_vad_16k.safetensors`` bundled inside an audio.cpp install."""
     candidates = [
-        binary.parent / "assets" / "framework" / "models" / "silero_vad" / "silero_vad_16k.safetensors",
-        binary.parent.parent / "assets" / "framework" / "models" / "silero_vad" / "silero_vad_16k.safetensors",
+        binary.parent
+        / "assets"
+        / "framework"
+        / "models"
+        / "silero_vad"
+        / "silero_vad_16k.safetensors",
+        binary.parent.parent
+        / "assets"
+        / "framework"
+        / "models"
+        / "silero_vad"
+        / "silero_vad_16k.safetensors",
     ]
     for cand in candidates:
         if cand.is_file() and cand.stat().st_size > 0:
@@ -891,9 +911,7 @@ def install_runtime_binary(
         raise RuntimeInstallError(override_detail)
 
     if not force_upgrade:
-        found = find_runtime_binary(
-            runtime_root, engine, metal=metal, backend=backend
-        )
+        found = find_runtime_binary(runtime_root, engine, metal=metal, backend=backend)
         if found is not None:
             return found
 

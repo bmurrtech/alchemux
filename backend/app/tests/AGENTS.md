@@ -84,7 +84,7 @@ Prefer domain language from `CONTEXT.md`:
 
 ## prek and the test suite
 
-CI runs `prek run --all-files`, then this suite and uv smoke tests on Ubuntu, Windows, and macOS (`.github/workflows/ci.yml`).
+CI runs `prek run --all-files` as hygiene, and independently runs this suite plus uv smoke tests on Ubuntu, Windows, and macOS (`.github/workflows/ci.yml`). Pytest still runs if prek fails.
 
 ```bash
 prek run --all-files

@@ -6,7 +6,6 @@ import json
 import platform
 import re
 import shutil
-import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -448,17 +447,12 @@ def transcribe_media(
                     raw_txt = (
                         txt_path.read_text(encoding="utf-8", errors="replace").strip()
                         if txt_path.is_file()
-                        else (
-                            _extract_text_output(stdout)
-                            or " ".join(stdout.split())
-                        )
+                        else (_extract_text_output(stdout) or " ".join(stdout.split()))
                     )
                     if raw_txt:
                         translated_texts.append(raw_txt)
                 else:
-                    all_entries.extend(
-                        _read_final_seglst(part_out, stdout, offset_sec)
-                    )
+                    all_entries.extend(_read_final_seglst(part_out, stdout, offset_sec))
 
             term_str = ",".join(terminations)
             if translate_to:
@@ -484,9 +478,11 @@ def transcribe_media(
             )
 
         # --- Default 0.6B streaming path ---
-        want_diar = bool(diarize) and diarizer_model_path is not None and Path(
-            diarizer_model_path
-        ).is_file()
+        want_diar = (
+            bool(diarize)
+            and diarizer_model_path is not None
+            and Path(diarizer_model_path).is_file()
+        )
         warning = ""
         if diarize and not want_diar:
             warning = "Diarizer model missing; continuing without speaker labels."

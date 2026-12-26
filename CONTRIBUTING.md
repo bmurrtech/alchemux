@@ -132,8 +132,9 @@ pytest backend/app/tests -q
 
 ### 4. CI and GitHub Actions
 
-- **Prek:** On every push, the [Prek checks](.github/workflows/prek.yml) workflow runs `prek run --all-files` via [j178/prek-action](https://github.com/j178/prek-action).
-- **Release (PyPI):** Pushing a version tag `v*` triggers the [release](.github/workflows/release.yml) workflow (build, smoke, PyPI publish, GitHub Release). Maintainer checklist, SemVer table, and Trusted Publishing setup: **[docs/release.md](docs/release.md)**.
+- **Prek:** Local `prek install` hooks plus the [Prek checks](.github/workflows/prek.yml) workflow on PRs and `main` run `prek run --all-files` via [j178/prek-action](https://github.com/j178/prek-action). Hygiene can fail a PR; it does not block pytest.
+- **CI tests:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs pytest and uv smoke independently of prek.
+- **Release (PyPI):** Pushing a version tag `v*` triggers the [release](.github/workflows/release.yml) workflow (lock check, pytest, build, uvx smoke, PyPI publish, GitHub Release). prek is not a release gate. Maintainer checklist, SemVer table, and Trusted Publishing setup: **[docs/release.md](docs/release.md)**.
 
 ### 5. References
 

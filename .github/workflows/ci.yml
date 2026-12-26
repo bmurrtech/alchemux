@@ -1,5 +1,6 @@
 # CI: cross-platform tests and uv integration checks on push/PR.
-# Runs prek, pytest, and uv/uvx smoke tests on Ubuntu, Windows, and macOS.
+# prek is hygiene (lint/format/repo checks) and runs independently of pytest.
+# A prek failure must not hide whether the product tests passed.
 
 name: CI
 
@@ -20,7 +21,6 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    needs: prek
     env:
       COLUMNS: "200"
       LINES: "50"

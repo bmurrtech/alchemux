@@ -62,17 +62,10 @@ jobs:
           fi
           echo "Validated version: $manifest"
 
-  quality:
-    runs-on: ubuntu-latest
-    needs: validate
-    steps:
-      - uses: actions/checkout@v4
-      - uses: j178/prek-action@v1
-
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    needs: quality
+    needs: validate
     env:
       COLUMNS: "200"
       LINES: "50"

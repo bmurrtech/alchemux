@@ -28,9 +28,7 @@ import struct
 import sys
 import tarfile
 import tempfile
-import threading
 import wave
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -65,10 +63,14 @@ def _minimal_wav_bytes(duration_ms: int = 200, sample_rate: int = 16000) -> byte
     return header + data
 
 
-def _write_tone_wav(path: Path, duration_sec: float = 2.0, sample_rate: int = 16000) -> int:
+def _write_tone_wav(
+    path: Path, duration_sec: float = 2.0, sample_rate: int = 16000
+) -> int:
     """Write a non-zero PCM16 mono WAV and return its exact frame count."""
     n_frames = int(duration_sec * sample_rate)
-    samples = struct.pack(f"<{n_frames}h", *([1000 if i % 2 == 0 else -1000 for i in range(n_frames)]))
+    samples = struct.pack(
+        f"<{n_frames}h", *([1000 if i % 2 == 0 else -1000 for i in range(n_frames)])
+    )
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
@@ -103,7 +105,11 @@ def test_companion_appends_summary_then_transcript_and_translation_label() -> No
         assert "Downloaded with Alchemux" in text
         assert "# Summary" in text
         assert "# Transcript" in text
-        assert text.index("Downloaded with Alchemux") < text.index("# Summary") < text.index("# Transcript")
+        assert (
+            text.index("Downloaded with Alchemux")
+            < text.index("# Summary")
+            < text.index("# Transcript")
+        )
 
 
 def test_companion_txt_includes_summary_and_transcript_sections() -> None:
@@ -130,7 +136,9 @@ def test_companion_omits_summary_and_transcript_when_absent() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         media = Path(tmp) / "talk.flac"
         media.write_bytes(b"flac-stub")
-        path = write_companion_info_file(media, "https://youtu.be/abc", info={"title": "Talk"}, fmt="md")
+        path = write_companion_info_file(
+            media, "https://youtu.be/abc", info={"title": "Talk"}, fmt="md"
+        )
         assert path is not None
         text = path.read_text(encoding="utf-8")
         assert "# Summary" not in text
@@ -148,14 +156,18 @@ def test_local_ai_defaults_off_with_nemotron_asr_and_bolt() -> None:
         cfg_dir = Path(tmp) / "cfg"
         cfg_dir.mkdir()
         (cfg_dir / ".env").write_text("")
-        (cfg_dir / "config.toml").write_text('[paths]\noutput_dir = "./downloads"\ntemp_dir = "./tmp"\n')
+        (cfg_dir / "config.toml").write_text(
+            '[paths]\noutput_dir = "./downloads"\ntemp_dir = "./tmp"\n'
+        )
         config = ConfigManager(env_path=str(cfg_dir / ".env"))
         assert config.get_bool("local_ai.auto_transcribe", default=False) is False
         assert config.get_bool("local_ai.auto_summarize", default=False) is False
         assert config.get_bool("local_ai.diarize", default=True) is True
         assert (config.get("local_ai.speaker_mode") or "") == "masked"
         assert config.get_bool("local_ai.save_speaker_timeline", default=False) is True
-        assert config.get_bool("local_ai.caption_speaker_prefix", default=False) is False
+        assert (
+            config.get_bool("local_ai.caption_speaker_prefix", default=False) is False
+        )
         assert (config.get("local_ai.hardware") or "") == "auto"
         assert (config.get("local_ai.stt_model") or "") == "nemotron-3.5-asr-0.6b"
         assert (config.get("local_ai.summary_model") or "") == "nemotron-3.5-bolt-e4b"
@@ -170,12 +182,12 @@ def test_default_store_resolves_os_application_directory_for_each_os() -> None:
     assert default_models_dir(platform_name="darwin", home=fake_home, env={}) == (
         fake_home / "Library" / "Application Support" / "Alchemux" / "models"
     )
-    assert default_runtimes_dir(platform_name="linux", home=fake_home, env={"XDG_CONFIG_HOME": "/tmp/xdg"}) == (
-        Path("/tmp/xdg") / "alchemux" / "runtimes"
-    )
-    assert default_models_dir(platform_name="win32", home=fake_home, env={"APPDATA": "/tmp/win-roaming"}) == (
-        Path("/tmp/win-roaming") / "Alchemux" / "models"
-    )
+    assert default_runtimes_dir(
+        platform_name="linux", home=fake_home, env={"XDG_CONFIG_HOME": "/tmp/xdg"}
+    ) == (Path("/tmp/xdg") / "alchemux" / "runtimes")
+    assert default_models_dir(
+        platform_name="win32", home=fake_home, env={"APPDATA": "/tmp/win-roaming"}
+    ) == (Path("/tmp/win-roaming") / "Alchemux" / "models")
 
 
 def test_auto_summarize_requires_auto_transcribe() -> None:
@@ -202,7 +214,9 @@ def test_language_and_translate_to_validation_and_0_6b_preflight() -> None:
     assert resolve_engine_language("auto", "nemotron-3.5-asr-0.6b") == "auto"
 
     with pytest.raises(ValueError, match="Unsupported language"):
-        resolve_local_ai_prefs(auto_transcribe=True, auto_summarize=False, language_flag="xx")
+        resolve_local_ai_prefs(
+            auto_transcribe=True, auto_summarize=False, language_flag="xx"
+        )
 
     with pytest.raises(ValueError, match="requires the 30B model"):
         resolve_local_ai_prefs(
@@ -238,11 +252,19 @@ def test_root_help_and_normalize_include_new_local_ai_flags() -> None:
 
     result = CliRunner().invoke(app, ["--help"])
     assert result.exit_code == 0
-    for flag in ("--transcribe", "--no-transcribe", "--no-summarize", "--language", "--translate-to"):
+    for flag in (
+        "--transcribe",
+        "--no-transcribe",
+        "--no-summarize",
+        "--language",
+        "--translate-to",
+    ):
         assert flag in result.stdout
 
     url = "https://youtu.be/PlN86TvzGy4"
-    assert normalize_argv(["alchemux", url, "--language", "en", "--translate-to", "en"]) == [
+    assert normalize_argv(
+        ["alchemux", url, "--language", "en", "--translate-to", "en"]
+    ) == [
         "alchemux",
         "--language",
         "en",
@@ -260,7 +282,9 @@ def test_root_help_and_normalize_include_new_local_ai_flags() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_parse_audiocpp_devices_json_ignores_igpu_handles_null_and_picks_max_free() -> None:
+def test_parse_audiocpp_devices_json_ignores_igpu_handles_null_and_picks_max_free() -> (
+    None
+):
     from app.core.hardware import parse_audiocpp_devices_json, pick_tier
 
     raw = json.dumps(
@@ -268,10 +292,46 @@ def test_parse_audiocpp_devices_json_ignores_igpu_handles_null_and_picks_max_fre
             "schema_version": 1,
             "extra_future_field": True,
             "devices": [
-                {"backend": "vulkan", "index": 0, "type": "igpu", "description": "iGPU", "memory": {"total_bytes": 16_000_000_000, "free_bytes": 16_000_000_000}},
-                {"backend": "cuda", "index": 0, "type": "gpu", "description": "RTX 3080", "memory": {"total_bytes": 10_000_000_000, "free_bytes": 6_000_000_000}},
-                {"backend": "cuda", "index": 1, "type": "gpu", "description": "RTX 4090", "memory": {"total_bytes": 24_000_000_000, "free_bytes": 23_000_000_000}},
-                {"backend": "cpu", "index": 0, "type": "cpu", "description": "CPU", "memory": {"total_bytes": 64_000_000_000, "free_bytes": 48_000_000_000}},
+                {
+                    "backend": "vulkan",
+                    "index": 0,
+                    "type": "igpu",
+                    "description": "iGPU",
+                    "memory": {
+                        "total_bytes": 16_000_000_000,
+                        "free_bytes": 16_000_000_000,
+                    },
+                },
+                {
+                    "backend": "cuda",
+                    "index": 0,
+                    "type": "gpu",
+                    "description": "RTX 3080",
+                    "memory": {
+                        "total_bytes": 10_000_000_000,
+                        "free_bytes": 6_000_000_000,
+                    },
+                },
+                {
+                    "backend": "cuda",
+                    "index": 1,
+                    "type": "gpu",
+                    "description": "RTX 4090",
+                    "memory": {
+                        "total_bytes": 24_000_000_000,
+                        "free_bytes": 23_000_000_000,
+                    },
+                },
+                {
+                    "backend": "cpu",
+                    "index": 0,
+                    "type": "cpu",
+                    "description": "CPU",
+                    "memory": {
+                        "total_bytes": 64_000_000_000,
+                        "free_bytes": 48_000_000_000,
+                    },
+                },
             ],
         }
     )
@@ -287,10 +347,20 @@ def test_parse_audiocpp_devices_json_ignores_igpu_handles_null_and_picks_max_fre
     assert tier == "B_30B_offload"
 
     # Bad schema version rejected safely.
-    assert parse_audiocpp_devices_json(json.dumps({"schema_version": 99, "devices": []})) is None
+    assert (
+        parse_audiocpp_devices_json(json.dumps({"schema_version": 99, "devices": []}))
+        is None
+    )
     # memory: null treated as unknown without crashing.
     null_mem = parse_audiocpp_devices_json(
-        json.dumps({"schema_version": 1, "devices": [{"backend": "cuda", "index": 0, "type": "gpu", "memory": None}]})
+        json.dumps(
+            {
+                "schema_version": 1,
+                "devices": [
+                    {"backend": "cuda", "index": 0, "type": "gpu", "memory": None}
+                ],
+            }
+        )
     )
     assert null_mem is not None and null_mem.vram_total_bytes == 0
 
@@ -299,10 +369,30 @@ def test_summary_fits_gpu_for_cuda_and_apple_silicon_16gb() -> None:
     from app.core.hardware import HardwareInfo, summary_fits_gpu
 
     five_gb = 5_060_482_240
-    assert summary_fits_gpu(HardwareInfo(backend="cuda", vram_total_bytes=8_000_000_000), five_gb) is True
-    assert summary_fits_gpu(HardwareInfo(backend="metal", ram_total_bytes=16 * 1024**3), five_gb) is True
-    assert summary_fits_gpu(HardwareInfo(backend="metal", ram_total_bytes=8 * 1024**3), five_gb) is False
-    assert summary_fits_gpu(HardwareInfo(backend="cpu", ram_total_bytes=64 * 1024**3), five_gb) is False
+    assert (
+        summary_fits_gpu(
+            HardwareInfo(backend="cuda", vram_total_bytes=8_000_000_000), five_gb
+        )
+        is True
+    )
+    assert (
+        summary_fits_gpu(
+            HardwareInfo(backend="metal", ram_total_bytes=16 * 1024**3), five_gb
+        )
+        is True
+    )
+    assert (
+        summary_fits_gpu(
+            HardwareInfo(backend="metal", ram_total_bytes=8 * 1024**3), five_gb
+        )
+        is False
+    )
+    assert (
+        summary_fits_gpu(
+            HardwareInfo(backend="cpu", ram_total_bytes=64 * 1024**3), five_gb
+        )
+        is False
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -313,7 +403,12 @@ def test_summary_fits_gpu_for_cuda_and_apple_silicon_16gb() -> None:
 def test_default_models_pin_immutable_revisions_and_drop_retired_quants() -> None:
     from app.core.model_registry import MODELS, get_model, normalize_model_id
 
-    for model_id in ("nemotron-3.5-asr-0.6b", "nemotron-3-diarization", "nemotron-3.5-transcribe-30b", "nemotron-3.5-bolt-e4b"):
+    for model_id in (
+        "nemotron-3.5-asr-0.6b",
+        "nemotron-3-diarization",
+        "nemotron-3.5-transcribe-30b",
+        "nemotron-3.5-bolt-e4b",
+    ):
         spec = get_model(model_id)
         assert "/resolve/main/" not in spec["url"]
         assert len(spec["revision"]) == 40
@@ -331,21 +426,29 @@ def test_default_models_pin_immutable_revisions_and_drop_retired_quants() -> Non
 def test_runtime_manifest_pins_v099_cuda_cudart_and_marks_arm64_unsupported() -> None:
     from app.core.runtime_manager import select_runtime_artifact
 
-    win_cuda = select_runtime_artifact(engine="audiocpp", os_name="Windows", arch="x86_64", backend="cuda")
+    win_cuda = select_runtime_artifact(
+        engine="audiocpp", os_name="Windows", arch="x86_64", backend="cuda"
+    )
     assert win_cuda["backend"] == "cuda"
     assert "cuda12.4" in win_cuda["asset"]
     assert len(win_cuda["extra_archives"]) == 1
     assert "cudart" in win_cuda["extra_archives"][0]["asset"]
 
-    linux_cpu = select_runtime_artifact(engine="audiocpp", os_name="Linux", arch="x86_64", backend="cpu")
+    linux_cpu = select_runtime_artifact(
+        engine="audiocpp", os_name="Linux", arch="x86_64", backend="cpu"
+    )
     assert "cpu-portable" in linux_cpu["asset"]
 
-    linux_arm = select_runtime_artifact(engine="audiocpp", os_name="Linux", arch="aarch64", backend="cpu")
+    linux_arm = select_runtime_artifact(
+        engine="audiocpp", os_name="Linux", arch="aarch64", backend="cpu"
+    )
     assert linux_arm["source"] == "unsupported"
     assert linux_arm["url"] == ""
 
 
-def test_runtime_outdated_status_and_no_path_fallback(tmp_path: Path, monkeypatch) -> None:
+def test_runtime_outdated_status_and_no_path_fallback(
+    tmp_path: Path, monkeypatch
+) -> None:
     from app.core.runtime_manager import (
         describe_runtime_status,
         find_runtime_binary,
@@ -359,7 +462,9 @@ def test_runtime_outdated_status_and_no_path_fallback(tmp_path: Path, monkeypatc
     path_bin.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
     if os.name != "nt":
         path_bin.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{fake_path_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setenv(
+        "PATH", f"{fake_path_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+    )
     monkeypatch.delenv("ALCHEMUX_AUDIOCPP_BIN", raising=False)
 
     assert find_runtime_binary(tmp_path / "empty", "audiocpp", backend="cpu") is None
@@ -379,7 +484,9 @@ def test_runtime_outdated_status_and_no_path_fallback(tmp_path: Path, monkeypatc
     assert "update available" in status.detail
 
 
-def test_runtime_archive_preserves_siblings_and_rejects_bad_tar(tmp_path: Path, monkeypatch) -> None:
+def test_runtime_archive_preserves_siblings_and_rejects_bad_tar(
+    tmp_path: Path, monkeypatch
+) -> None:
     from app.core.runtime_manager import (
         RuntimeInstallError,
         find_runtime_binary,
@@ -403,11 +510,19 @@ def test_runtime_archive_preserves_siblings_and_rejects_bad_tar(tmp_path: Path, 
 
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     installed = install_runtime_archive(
-        archive, tmp_path / "app_data", engine="audiocpp", backend="cpu", expected_sha256=digest, validator=lambda _p: None
+        archive,
+        tmp_path / "app_data",
+        engine="audiocpp",
+        backend="cpu",
+        expected_sha256=digest,
+        validator=lambda _p: None,
     )
     assert installed.is_file()
     assert (installed.parent / "libaudio.0.0.dylib").is_file()
-    assert find_runtime_binary(tmp_path / "app_data", "audiocpp", backend="cpu") == installed
+    assert (
+        find_runtime_binary(tmp_path / "app_data", "audiocpp", backend="cpu")
+        == installed
+    )
 
     evil = tmp_path / "evil.tar.gz"
     with tarfile.open(evil, "w:gz") as tf:
@@ -415,7 +530,9 @@ def test_runtime_archive_preserves_siblings_and_rejects_bad_tar(tmp_path: Path, 
         ti.size = 3
         tf.addfile(ti, io.BytesIO(b"bad"))
     with pytest.raises(RuntimeInstallError, match="unsafe archive path"):
-        install_runtime_archive(evil, tmp_path / "app_data", engine="audiocpp", validator=lambda _p: None)
+        install_runtime_archive(
+            evil, tmp_path / "app_data", engine="audiocpp", validator=lambda _p: None
+        )
 
 
 def test_llama_cli_path_prerequisite_compatibility_and_legacy_dir(
@@ -488,7 +605,9 @@ def test_llama_cli_path_prerequisite_compatibility_and_legacy_dir(
         ovr_cli.chmod(0o755)
     monkeypatch.setenv("ALCHEMUX_LLAMA_BIN", str(ovr_cli))
     st_ovr = describe_runtime_status(rt_root, "llama")
-    assert st_ovr.source == "override" and st_ovr.compatible and st_ovr.binary == ovr_cli
+    assert (
+        st_ovr.source == "override" and st_ovr.compatible and st_ovr.binary == ovr_cli
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -498,13 +617,20 @@ def test_llama_cli_path_prerequisite_compatibility_and_legacy_dir(
 
 def test_vad_gate_preserves_sample_count_and_zeroes_silence(tmp_path: Path) -> None:
     """Gated WAV keeps exact N samples, zeroes non-speech, and reports ratio."""
-    from app.core.vad_gate import SpeechRegion, gate_wav_silence, get_wav_info, merge_and_pad_regions
+    from app.core.vad_gate import (
+        SpeechRegion,
+        gate_wav_silence,
+        get_wav_info,
+        merge_and_pad_regions,
+    )
 
     src = tmp_path / "tone.wav"
     dst = tmp_path / "gated.wav"
     n_frames = _write_tone_wav(src, duration_sec=4.0, sample_rate=16000)
 
-    regions = merge_and_pad_regions([SpeechRegion(1.0, 2.0)], duration_sec=4.0, pad_sec=0.0, merge_gap_sec=1.0)
+    regions = merge_and_pad_regions(
+        [SpeechRegion(1.0, 2.0)], duration_sec=4.0, pad_sec=0.0, merge_gap_sec=1.0
+    )
     ratio = gate_wav_silence(src, dst, regions)
     assert 0.24 <= ratio <= 0.26
     assert get_wav_info(dst) == (16000, 1, n_frames)
@@ -535,7 +661,10 @@ def test_seglst_ghost_filter_single_speaker_collapse_and_8_speaker_cap() -> None
     assert text == "Hello everyone. Welcome back."
 
     # 8 speakers triggers ceiling note and [hh:mm:ss] Speaker N labels.
-    eight = [SegLstEntry(f"speaker_{i}", i * 5.0, i * 5.0 + 3.0, f"Line {i}.") for i in range(8)]
+    eight = [
+        SegLstEntry(f"speaker_{i}", i * 5.0, i * 5.0 + 3.0, f"Line {i}.")
+        for i in range(8)
+    ]
     text8, count8, cap8 = render_seglst_transcript(eight, diarized=True)
     assert count8 == 8
     assert cap8 is True
@@ -548,7 +677,9 @@ def test_seglst_ghost_filter_single_speaker_collapse_and_8_speaker_cap() -> None
 # ---------------------------------------------------------------------------
 
 
-def test_stt_adapter_reads_final_seglst_and_passes_streaming_flags(tmp_path: Path) -> None:
+def test_stt_adapter_reads_final_seglst_and_passes_streaming_flags(
+    tmp_path: Path,
+) -> None:
     from app.core.stt_engine import transcribe_media
 
     wav = tmp_path / "sample.wav"
@@ -567,7 +698,9 @@ def test_stt_adapter_reads_final_seglst_and_passes_streaming_flags(tmp_path: Pat
         fam = args[args.index("--family") + 1]
         if fam == "silero_vad":
             seg = Path(args[args.index("--segments-out") + 1])
-            seg.write_text(json.dumps({"segments": [{"start": 0.0, "end": 5.0}]}), encoding="utf-8")
+            seg.write_text(
+                json.dumps({"segments": [{"start": 0.0, "end": 5.0}]}), encoding="utf-8"
+            )
             return ""
         if fam == "nemotron_3_diar":
             assert "--mode" in args and args[args.index("--mode") + 1] == "streaming"
@@ -580,8 +713,18 @@ def test_stt_adapter_reads_final_seglst_and_passes_streaming_flags(tmp_path: Pat
             (out_dir / "seglst.json").write_text(
                 json.dumps(
                     [
-                        {"speaker": "speaker_0", "start_time": 0.0, "end_time": 2.5, "words": "First turn."},
-                        {"speaker": "speaker_1", "start_time": 2.5, "end_time": 5.0, "words": "Second turn."},
+                        {
+                            "speaker": "speaker_0",
+                            "start_time": 0.0,
+                            "end_time": 2.5,
+                            "words": "First turn.",
+                        },
+                        {
+                            "speaker": "speaker_1",
+                            "start_time": 2.5,
+                            "end_time": 5.0,
+                            "words": "Second turn.",
+                        },
                     ]
                 ),
                 encoding="utf-8",
@@ -615,7 +758,9 @@ def test_summary_prompt_delimits_untrusted_data_and_drops_word_correction(
     captured: dict[str, str] = {}
 
     def runner(args: list[str]) -> str:
-        captured["prompt"] = Path(args[args.index("-f") + 1]).read_text(encoding="utf-8")
+        captured["prompt"] = Path(args[args.index("-f") + 1]).read_text(
+            encoding="utf-8"
+        )
         Path(args[args.index("-o") + 1]).write_text(
             "Assistant:\n# Title\n\n## Overview\nDone.\n\n## Key takeaways\n- Kept.\n",
             encoding="utf-8",
@@ -640,7 +785,10 @@ def test_summary_prompt_delimits_untrusted_data_and_drops_word_correction(
 
 def test_summary_chapter_split_and_recursive_merge(tmp_path: Path) -> None:
     from app.core.seglst import SegLstEntry
-    from app.core.summary_engine import split_transcript_by_chapters, summarize_transcript
+    from app.core.summary_engine import (
+        split_transcript_by_chapters,
+        summarize_transcript,
+    )
 
     entries = [
         SegLstEntry("speaker_0", 0.0, 5.0, "Opening intro words."),
@@ -651,7 +799,9 @@ def test_summary_chapter_split_and_recursive_merge(tmp_path: Path) -> None:
         {"title": "Start", "start_time": 10},
         {"title": "Main", "start_time": 60},
     ]
-    chunks = split_transcript_by_chapters("Opening intro words. First chapter words. Main topic words.", entries, chapters)
+    chunks = split_transcript_by_chapters(
+        "Opening intro words. First chapter words. Main topic words.", entries, chapters
+    )
     assert len(chunks) == 3
     assert chunks[0] == "Opening intro words."
     assert "[Chapter: Start]" in chunks[1]
@@ -701,7 +851,9 @@ def test_local_ai_pipeline_soft_fails_30b_without_gpu_and_preserves_transcript(
     sc = stt_spec["sidecars"][0]
     (models_dir / stt_spec["filename"]).write_bytes(b"dec")
     (models_dir / sc["filename"]).write_bytes(b"enc")
-    (models_dir / model_registry.get_model("silero-vad-16k")["filename"]).write_bytes(b"vad")
+    (models_dir / model_registry.get_model("silero-vad-16k")["filename"]).write_bytes(
+        b"vad"
+    )
 
     orig = model_registry.MODELS
     monkeypatch.setattr(
@@ -713,7 +865,9 @@ def test_local_ai_pipeline_soft_fails_30b_without_gpu_and_preserves_transcript(
                 **stt_spec,
                 "size": 3,
                 "sha256": hashlib.sha256(b"dec").hexdigest(),
-                "sidecars": [{**sc, "size": 3, "sha256": hashlib.sha256(b"enc").hexdigest()}],
+                "sidecars": [
+                    {**sc, "size": 3, "sha256": hashlib.sha256(b"enc").hexdigest()}
+                ],
             },
             "silero-vad-16k": {
                 **orig["silero-vad-16k"],
@@ -761,7 +915,9 @@ def test_setup_wizard_hardware_tiered_defaults_and_kill_switch_manifest(
     env_path = cfg_dir / ".env"
     toml_path = cfg_dir / "config.toml"
     env_path.write_text("")
-    toml_path.write_text('[paths]\noutput_dir = "./downloads"\ntemp_dir = "./tmp"\n[eula]\naccepted = "true"\n')
+    toml_path.write_text(
+        '[paths]\noutput_dir = "./downloads"\ntemp_dir = "./tmp"\n[eula]\naccepted = "true"\n'
+    )
     config = ConfigManager(env_path=str(env_path))
 
     seen_defaults: dict[str, bool] = {}
@@ -787,7 +943,9 @@ def test_setup_wizard_hardware_tiered_defaults_and_kill_switch_manifest(
         return False
 
     monkeypatch.setattr("app.core.setup_wizard.confirm", confirm)
-    monkeypatch.setattr("app.core.setup_wizard.select", lambda *_a, default=None, **_kw: default)
+    monkeypatch.setattr(
+        "app.core.setup_wizard.select", lambda *_a, default=None, **_kw: default
+    )
     monkeypatch.setattr("app.core.setup_wizard.filepath", lambda **_kw: str(output_dir))
     monkeypatch.setattr("app.core.setup_wizard.is_packaged_build", lambda: False)
     monkeypatch.setattr(
@@ -800,7 +958,12 @@ def test_setup_wizard_hardware_tiered_defaults_and_kill_switch_manifest(
     )
 
     assert interactive_setup_refresh(config) is True
-    assert seen_defaults == {"stt": True, "diarize": True, "pin_en": False, "summary": False}
+    assert seen_defaults == {
+        "stt": True,
+        "diarize": True,
+        "pin_en": False,
+        "summary": False,
+    }
     stored = read_toml(toml_path)
     assert stored["local_ai"]["auto_transcribe"] is True
     assert stored["local_ai"]["diarize"] is False
@@ -808,7 +971,9 @@ def test_setup_wizard_hardware_tiered_defaults_and_kill_switch_manifest(
     assert stored["local_ai"]["auto_summarize"] is False
 
 
-def test_doctor_reports_audiocpp_diarizer_and_ffmpeg_advisory(tmp_path: Path, monkeypatch) -> None:
+def test_doctor_reports_audiocpp_diarizer_and_ffmpeg_advisory(
+    tmp_path: Path, monkeypatch
+) -> None:
     from typer.testing import CliRunner
 
     from app.cli.app import app
@@ -825,7 +990,7 @@ def test_doctor_reports_audiocpp_diarizer_and_ffmpeg_advisory(tmp_path: Path, mo
     (cfg_dir / ".env").write_text("")
     (cfg_dir / "config.toml").write_text(
         f'[paths]\noutput_dir = "{out_dir.as_posix()}"\ntemp_dir = ".temp"\n'
-        '[local_ai]\nauto_transcribe = true\nauto_summarize = false\ndiarize = true\n'
+        "[local_ai]\nauto_transcribe = true\nauto_summarize = false\ndiarize = true\n"
         'stt_model = "whisper-large-v3-turbo"\n'
     )
     monkeypatch.setenv("HOME", str(home))
@@ -841,7 +1006,9 @@ def test_doctor_reports_audiocpp_diarizer_and_ffmpeg_advisory(tmp_path: Path, mo
     assert "Non-interactive terminal" in result.stdout
 
 
-def test_doctor_debug_reports_audiocpp_status_without_transcript(tmp_path: Path, monkeypatch) -> None:
+def test_doctor_debug_reports_audiocpp_status_without_transcript(
+    tmp_path: Path, monkeypatch
+) -> None:
     from app.core.debug_bundle import build_bundle_text
 
     home = tmp_path / "home"
@@ -869,10 +1036,18 @@ def test_batch_forwards_local_ai_flags_including_language(monkeypatch) -> None:
     from app.cli.commands import invoke as invoke_module
 
     captured: list[dict] = []
-    monkeypatch.setattr(invoke_module, "invoke", lambda **kwargs: captured.append(kwargs))
+    monkeypatch.setattr(
+        invoke_module, "invoke", lambda **kwargs: captured.append(kwargs)
+    )
     batch_module._run_batch_execution(
         ["https://example.com/a"],
-        {"transcribe": True, "no_transcribe": False, "no_summarize": True, "language": "en", "translate_to": None},
+        {
+            "transcribe": True,
+            "no_transcribe": False,
+            "no_summarize": True,
+            "language": "en",
+            "translate_to": None,
+        },
     )
     assert len(captured) == 1
     assert captured[0]["transcribe"] is True
@@ -964,7 +1139,11 @@ def test_cli_transmutation_distill_writes_summary_and_transcript(
             },
         },
     )
-    monkeypatch.setattr(MediaDownloader, "extract_metadata", lambda self, _u: {"title": "Local Sample", "channel": "Fixture", "duration": 1})
+    monkeypatch.setattr(
+        MediaDownloader,
+        "extract_metadata",
+        lambda self, _u: {"title": "Local Sample", "channel": "Fixture", "duration": 1},
+    )
 
     def fake_download(self, _u: str, base_path: str, **_kw):
         media = Path(base_path).with_suffix(".wav")
@@ -974,7 +1153,9 @@ def test_cli_transmutation_distill_writes_summary_and_transcript(
 
     monkeypatch.setattr(MediaDownloader, "download", fake_download)
     monkeypatch.setattr("app.cli.commands.distill.media_deps_ok", lambda: True)
-    monkeypatch.setattr("app.cli.commands.distill.enrich_sealed_metadata", lambda *_a, **_kw: True)
+    monkeypatch.setattr(
+        "app.cli.commands.distill.enrich_sealed_metadata", lambda *_a, **_kw: True
+    )
 
     (cfg_dir / ".env").write_text("")
     (cfg_dir / "config.toml").write_text(
@@ -1010,13 +1191,17 @@ def test_cli_transmutation_distill_writes_summary_and_transcript(
     assert "Speaker 1:" not in srt_files[0].read_text(encoding="utf-8")
 
 
-def test_setup_copies_and_doctor_restores_summary_prompt(tmp_path: Path, monkeypatch) -> None:
+def test_setup_copies_and_doctor_restores_summary_prompt(
+    tmp_path: Path, monkeypatch
+) -> None:
     from typer.testing import CliRunner
 
     from app.cli.app import app
     from app.core.summary_prompt import install_summary_prompt, load_summary_prompt
 
-    shipped = (Path(__file__).resolve().parents[1] / "templates" / "summary-prompt.md").read_text(encoding="utf-8")
+    shipped = (
+        Path(__file__).resolve().parents[1] / "templates" / "summary-prompt.md"
+    ).read_text(encoding="utf-8")
     home = tmp_path / "home"
     cfg_dir = tmp_path / "cfg"
     out_dir = tmp_path / "out"
@@ -1264,7 +1449,9 @@ def test_metal_pick_tier_fits_32gb_48gb_and_refuses_16gb_24gb() -> None:
             ram_total_bytes=gib * 1024**3,
             source="macos-unified",
         )
-        assert pick_tier(hw, decoder_bytes=dec, encoder_bytes=enc) == expected, f"{gib} GiB"
+        assert (
+            pick_tier(hw, decoder_bytes=dec, encoder_bytes=enc) == expected
+        ), f"{gib} GiB"
 
     # Post-install audiocpp_cli --list-devices --json (Apple M4 Pro 48 GB).
     m4_pro_raw = json.dumps(
@@ -1278,7 +1465,10 @@ def test_metal_pick_tier_fits_32gb_48gb_and_refuses_16gb_24gb() -> None:
                     "name": "MTL0",
                     "description": "Apple M4 Pro",
                     "type": "gpu",
-                    "memory": {"free_bytes": 40_200_421_376, "total_bytes": 40_200_896_512},
+                    "memory": {
+                        "free_bytes": 40_200_421_376,
+                        "total_bytes": 40_200_896_512,
+                    },
                 },
                 {
                     "backend": "cpu",
@@ -1287,7 +1477,10 @@ def test_metal_pick_tier_fits_32gb_48gb_and_refuses_16gb_24gb() -> None:
                     "name": "CPU",
                     "description": "Apple M4 Pro",
                     "type": "cpu",
-                    "memory": {"free_bytes": 30_333_173_760, "total_bytes": 51_539_607_552},
+                    "memory": {
+                        "free_bytes": 30_333_173_760,
+                        "total_bytes": 51_539_607_552,
+                    },
                 },
             ],
         }
@@ -1306,7 +1499,9 @@ def test_metal_pick_tier_fits_32gb_48gb_and_refuses_16gb_24gb() -> None:
         ram_total_bytes=24 * 1024**3,
         source="audiocpp-list-devices",
     )
-    assert pick_tier(small_metal, decoder_bytes=dec, encoder_bytes=enc) == "C_small_pair"
+    assert (
+        pick_tier(small_metal, decoder_bytes=dec, encoder_bytes=enc) == "C_small_pair"
+    )
 
 
 def test_pipeline_runs_30b_on_fitting_metal_and_refuses_unfit_metal(
@@ -1322,7 +1517,9 @@ def test_pipeline_runs_30b_on_fitting_metal_and_refuses_unfit_metal(
     sc = stt_spec["sidecars"][0]
     (models_dir / stt_spec["filename"]).write_bytes(b"dec")
     (models_dir / sc["filename"]).write_bytes(b"enc")
-    (models_dir / model_registry.get_model("silero-vad-16k")["filename"]).write_bytes(b"vad")
+    (models_dir / model_registry.get_model("silero-vad-16k")["filename"]).write_bytes(
+        b"vad"
+    )
 
     orig = model_registry.MODELS
     monkeypatch.setattr(
@@ -1334,7 +1531,9 @@ def test_pipeline_runs_30b_on_fitting_metal_and_refuses_unfit_metal(
                 **stt_spec,
                 "size": 3,
                 "sha256": hashlib.sha256(b"dec").hexdigest(),
-                "sidecars": [{**sc, "size": 3, "sha256": hashlib.sha256(b"enc").hexdigest()}],
+                "sidecars": [
+                    {**sc, "size": 3, "sha256": hashlib.sha256(b"enc").hexdigest()}
+                ],
             },
             "silero-vad-16k": {
                 **orig["silero-vad-16k"],
@@ -1425,7 +1624,9 @@ def test_pipeline_runs_30b_on_explicit_cpu_with_slow_notice(
     sc = stt_spec["sidecars"][0]
     (models_dir / stt_spec["filename"]).write_bytes(b"dec")
     (models_dir / sc["filename"]).write_bytes(b"enc")
-    (models_dir / model_registry.get_model("silero-vad-16k")["filename"]).write_bytes(b"vad")
+    (models_dir / model_registry.get_model("silero-vad-16k")["filename"]).write_bytes(
+        b"vad"
+    )
 
     orig = model_registry.MODELS
     monkeypatch.setattr(
@@ -1437,7 +1638,9 @@ def test_pipeline_runs_30b_on_explicit_cpu_with_slow_notice(
                 **stt_spec,
                 "size": 3,
                 "sha256": hashlib.sha256(b"dec").hexdigest(),
-                "sidecars": [{**sc, "size": 3, "sha256": hashlib.sha256(b"enc").hexdigest()}],
+                "sidecars": [
+                    {**sc, "size": 3, "sha256": hashlib.sha256(b"enc").hexdigest()}
+                ],
             },
             "silero-vad-16k": {
                 **orig["silero-vad-16k"],
@@ -1498,7 +1701,7 @@ def test_doctor_warns_when_30b_selected_on_unfit_metal(
     (cfg_dir / ".env").write_text("")
     (cfg_dir / "config.toml").write_text(
         f'[paths]\noutput_dir = "{out_dir.as_posix()}"\ntemp_dir = ".temp"\n'
-        '[local_ai]\nauto_transcribe = true\nauto_summarize = false\n'
+        "[local_ai]\nauto_transcribe = true\nauto_summarize = false\n"
         'stt_model = "nemotron-3.5-transcribe-30b"\nhardware = "auto"\n'
     )
     monkeypatch.setenv("HOME", str(home))
@@ -1592,7 +1795,7 @@ def test_doctor_dev_mode_lists_unused_models_without_purging(
 
     (cfg_dir / ".env").write_text("")
     (cfg_dir / "config.toml").write_text(
-        f'[product]\ndev_mode = true\n'
+        f"[product]\ndev_mode = true\n"
         f'[paths]\noutput_dir = "{out_dir.as_posix()}"\ntemp_dir = ".temp"\n'
         "[local_ai]\nauto_transcribe = false\nauto_summarize = false\n"
     )
@@ -1634,7 +1837,9 @@ def test_speaker_timeline_persists_new_suffix_and_reads_legacy_seglst(
         SpeakerTurn("speaker_0", 0.0, 2.5, "Hello world."),
         SpeakerTurn("speaker_1", 2.5, 5.0, "Good afternoon."),
     ]
-    saved = write_speaker_timeline_json(turns, media.with_name(f"{media.stem}.speaker-timeline.json"))
+    saved = write_speaker_timeline_json(
+        turns, media.with_name(f"{media.stem}.speaker-timeline.json")
+    )
     assert saved.name == "lecture.speaker-timeline.json"
     assert find_speaker_timeline_path(media) == saved
     loaded = load_speaker_timeline(media)
@@ -1648,7 +1853,16 @@ def test_speaker_timeline_persists_new_suffix_and_reads_legacy_seglst(
     legacy_media.write_bytes(b"flac")
     legacy_file = tmp_path / "old.seglst.json"
     legacy_file.write_text(
-        json.dumps([{"speaker": "speaker_0", "start_time": 1.0, "end_time": 3.0, "words": "Legacy turn."}]),
+        json.dumps(
+            [
+                {
+                    "speaker": "speaker_0",
+                    "start_time": 1.0,
+                    "end_time": 3.0,
+                    "words": "Legacy turn.",
+                }
+            ]
+        ),
         encoding="utf-8",
     )
     assert find_speaker_timeline_path(legacy_media) == legacy_file
@@ -1750,7 +1964,9 @@ def test_captions_srt_format_splitting_overlap_clamp_and_zero_duration() -> None
     assert "Zero duration tail." in joined_words
 
 
-def test_captions_default_omits_speaker_prefix_and_opt_in_prefixes_multispeaker_only() -> None:
+def test_captions_default_omits_speaker_prefix_and_opt_in_prefixes_multispeaker_only() -> (
+    None
+):
     from app.core.captions import build_caption_cues
     from app.core.speaker_timeline import SpeakerTurn
 
@@ -1863,7 +2079,9 @@ def test_captions_ffmpeg_vtt_conversion_validation_and_speaker_ids(
         raise RuntimeError("ffmpeg boom")
 
     with pytest.raises(CaptionExportError, match="ffmpeg boom"):
-        convert_srt_to_vtt(srt_tmp, tmp_path / "fail.vtt", ffmpeg_bin="ffmpeg", runner=failing_runner)
+        convert_srt_to_vtt(
+            srt_tmp, tmp_path / "fail.vtt", ffmpeg_bin="ffmpeg", runner=failing_runner
+        )
 
 
 def test_pipeline_writes_captions_and_timeline_and_soft_fails_caption_errors(
@@ -1930,7 +2148,11 @@ def test_pipeline_writes_captions_and_timeline_and_soft_fails_caption_errors(
     assert res.vtt_path == tmp_path / "episode.vtt"
     assert res.speaker_timeline_path == tmp_path / "episode.speaker-timeline.json"
     assert res.seglst_path == res.speaker_timeline_path
-    assert res.srt_path.is_file() and res.vtt_path.is_file() and res.speaker_timeline_path.is_file()
+    assert (
+        res.srt_path.is_file()
+        and res.vtt_path.is_file()
+        and res.speaker_timeline_path.is_file()
+    )
 
     # Caption failure keeps transcript intact and reports caption_error.
     def boom_export(*_a, **_kw):
@@ -2197,6 +2419,3 @@ def test_export_captions_and_pipeline_honor_save_speaker_timeline_false(
     assert res.vtt_path == tmp_path / "pipe_no_tl.vtt" and res.vtt_path.is_file()
     assert res.speaker_timeline_path is None
     assert not (tmp_path / "pipe_no_tl.speaker-timeline.json").exists()
-
-
-

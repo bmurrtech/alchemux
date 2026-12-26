@@ -271,9 +271,7 @@ def render_speaker_timeline_transcript(
             if diarized and len(part_map) >= 2:
                 for entry in merge_consecutive_speaker_entries(part_entries):
                     stamp = format_hhmmss(entry.start_time)
-                    lines.append(
-                        f"[{stamp}] {part_map[entry.speaker]}: {entry.words}"
-                    )
+                    lines.append(f"[{stamp}] {part_map[entry.speaker]}: {entry.words}")
             else:
                 lines.append(
                     re.sub(

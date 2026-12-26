@@ -38,7 +38,7 @@ prek run --all-files
 uv lock --check
 ```
 
-CI (push/PR): [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (prek + pytest + uv smoke on Ubuntu/Windows/macOS), [`.github/workflows/prek.yml`](.github/workflows/prek.yml). Scheduled maintenance: [`.github/workflows/audiocpp-bump.yml`](.github/workflows/audiocpp-bump.yml) (`audio.cpp` release/advisory check) and [`.github/workflows/deps-watch.yml`](.github/workflows/deps-watch.yml) (weekly 3-pass `uv.lock` upgrade via `scripts/tiered_dep_upgrade.py`). Release on `v*` tags: [`.github/workflows/release.yml`](.github/workflows/release.yml); maintainer notes in [CONTRIBUTING.md](CONTRIBUTING.md).
+CI (push/PR to `main`): [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs prek hygiene and pytest + uv smoke on Ubuntu/Windows/macOS as independent jobs (pytest still runs if prek fails). [`.github/workflows/prek.yml`](.github/workflows/prek.yml) is the same hygiene check on PRs and `main`. Scheduled maintenance: [`.github/workflows/audiocpp-bump.yml`](.github/workflows/audiocpp-bump.yml) (`audio.cpp` release/advisory check) and [`.github/workflows/deps-watch.yml`](.github/workflows/deps-watch.yml) (weekly 3-pass `uv.lock` upgrade via `scripts/tiered_dep_upgrade.py`). Release on `v*` tags: [`.github/workflows/release.yml`](.github/workflows/release.yml) gates on tag/version match, `uv lock --check`, pytest, `uv build`, and uvx smoke — not prek. Maintainer notes in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Ruff (lint + format) via prek (`prek.toml` + `[tool.ruff]` in `pyproject.toml`). Target: py312, line-length 88.
 

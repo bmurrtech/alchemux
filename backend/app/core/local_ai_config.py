@@ -69,7 +69,9 @@ def normalize_summary_max_tokens(
         return default
     if val in SUMMARY_MAX_TOKEN_PRESETS:
         return val
-    return min(SUMMARY_MAX_TOKEN_PRESETS, key=lambda preset: (abs(preset - val), preset))
+    return min(
+        SUMMARY_MAX_TOKEN_PRESETS, key=lambda preset: (abs(preset - val), preset)
+    )
 
 
 def suggest_summary_max_tokens(hw: Any, summary_model_bytes: int) -> int:
@@ -198,7 +200,9 @@ def resolve_local_ai_prefs(
     if no_summarize_flag or no_transcribe_flag:
         run_summarize = False
 
-    raw_lang = language_flag if language_flag is not None else (language or DEFAULT_LANGUAGE)
+    raw_lang = (
+        language_flag if language_flag is not None else (language or DEFAULT_LANGUAGE)
+    )
     if language_flag is not None:
         resolved_lang = validate_language_code(raw_lang, resolved_stt)
     else:
@@ -252,7 +256,9 @@ def read_save_speaker_timeline(config: Any) -> bool:
                     get_nested_value(toml_data, "local_ai.save_speaker_timeline")
                     is not None
                 ):
-                    return config.get_bool("local_ai.save_speaker_timeline", default=True)
+                    return config.get_bool(
+                        "local_ai.save_speaker_timeline", default=True
+                    )
                 if get_nested_value(toml_data, "local_ai.save_seglst") is not None:
                     return config.get_bool("local_ai.save_seglst", default=True)
     if raw_new is not None:

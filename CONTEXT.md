@@ -174,6 +174,14 @@ _Avoid_: Debug-log history, persisting user content for CTA decisions, treating 
 
 ## Testing vocabulary
 
+**Hygiene gate**:
+prek hooks for format, lint, and repo checks. Runs locally via pre-commit and on PR/`main` CI. A hygiene miss is not by itself a broken product.
+_Avoid_: Using prek as the PyPI publish gate; treating format failure as a failed transmutation
+
+**Release gate**:
+The uv-based proof that a tagged version is safe to publish: lockfile check, pytest, wheel build, and uvx smoke. Independent of the **Hygiene gate**.
+_Avoid_: Blocking PyPI on Ruff or EOF-only failures
+
 **Seam**:
 A pre-agreed public boundary where tests observe behavior without reaching into internals.
 _Avoid_: Private-method test, collaborator call-count assertion
@@ -188,7 +196,7 @@ _Avoid_: `test_<function>_works`, HOW-oriented names
 |------|-----|
 | Action vs preference, URL quoting, wizard taxonomy | `pm/ADRs/0002-config-rubric.md` |
 | uvx zero-config / ephemeral / help-always-works | `pm/ADRs/0004-ADR-uvx-zero-config-first-run.md` |
-| prek + CI test gates | `pm/ADRs/0005-ADR-prek-pre-commit-replacement-ci.md` |
+| prek hygiene vs uv release gates | `pm/ADRs/0005-ADR-prek-pre-commit-replacement-ci.md` |
 | Video disabled by default; `--video` opt-in | `pm/ADRs/0007-ADR-video-disabled-by-default-opt-in.md` |
 | Companion info file; yt-dlp machine sidecars | `pm/ADRs/0008-ADR-companion-info-file.md` |
 

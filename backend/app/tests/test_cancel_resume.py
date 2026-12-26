@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import os
-import signal
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,7 +62,9 @@ def test_setup_defaults_summary_off_even_on_fitting_metal_and_uses_30b_prompt(
     env_path = cfg_dir / ".env"
     toml_path = cfg_dir / "config.toml"
     env_path.write_text("")
-    toml_path.write_text('[paths]\noutput_dir = "./downloads"\n[eula]\naccepted = "true"\n')
+    toml_path.write_text(
+        '[paths]\noutput_dir = "./downloads"\n[eula]\naccepted = "true"\n'
+    )
     config = ConfigManager(env_path=str(env_path))
 
     seen: dict[str, tuple[str, bool]] = {}
@@ -146,7 +146,9 @@ def test_setup_summary_unfit_hardware_shows_optional_warning_and_writes_2048(
     env_path = cfg_dir / ".env"
     toml_path = cfg_dir / "config.toml"
     env_path.write_text("")
-    toml_path.write_text('[paths]\noutput_dir = "./downloads"\n[eula]\naccepted = "true"\n')
+    toml_path.write_text(
+        '[paths]\noutput_dir = "./downloads"\n[eula]\naccepted = "true"\n'
+    )
     config = ConfigManager(env_path=str(env_path))
 
     seen_prompt: dict[str, tuple[str, bool]] = {}
@@ -161,7 +163,9 @@ def test_setup_summary_unfit_hardware_shows_optional_warning_and_writes_2048(
         return False
 
     monkeypatch.setattr("app.core.setup_wizard.confirm", confirm)
-    monkeypatch.setattr("app.core.setup_wizard.select", lambda *_a, default=None, **_kw: default)
+    monkeypatch.setattr(
+        "app.core.setup_wizard.select", lambda *_a, default=None, **_kw: default
+    )
     monkeypatch.setattr("app.core.setup_wizard.filepath", lambda **_kw: str(out_dir))
     monkeypatch.setattr("app.core.setup_wizard.is_packaged_build", lambda: False)
     monkeypatch.setattr(
@@ -603,7 +607,9 @@ def test_cancel_during_stt_preserves_seal_and_companion_then_rerun_resumes(
 
     res1 = CliRunner().invoke(app, ["--plain", "https://example.invalid/cancel"])
     assert res1.exit_code == 130, res1.stdout
-    assert "preserved" in res1.stdout.lower() or "preserved" in (res1.stderr or "").lower()
+    assert (
+        "preserved" in res1.stdout.lower() or "preserved" in (res1.stderr or "").lower()
+    )
     assert "Run alchemux debug" not in res1.stdout
     assert "preparing audio" in res1.stdout
     assert "transcribing" in res1.stdout
@@ -811,7 +817,9 @@ def test_translate_to_skips_srt_vtt_and_speaker_timeline(
         runtime_lookup=lambda _eng: tmp_path / "audiocpp_cli",
         transcribe_fn=lambda *_a, **_kw: SttResult(
             text="Translated English transcript.",
-            entries=[SpeakerTurn("speaker_0", 0.0, 2.0, "Translated English transcript.")],
+            entries=[
+                SpeakerTurn("speaker_0", 0.0, 2.0, "Translated English transcript.")
+            ],
             translated_from="ja",
         ),
     )
@@ -938,8 +946,8 @@ def test_multiformat_url_run_preserves_local_ai_sections_in_companion(
         f'[paths]\noutput_dir = "{out_dir.as_posix()}"\n'
         "[ui]\nauto_open = false\n"
         '[download]\ninfo_file = true\ninfo_file_format = "md"\n'
-        "[media.audio]\nenabled_formats = [\"flac\"]\n"
-        "[media.video]\nenabled = true\nformat = \"mp4\"\n"
+        '[media.audio]\nenabled_formats = ["flac"]\n'
+        '[media.video]\nenabled = true\nformat = "mp4"\n'
         "[local_ai]\nauto_transcribe = true\nauto_summarize = true\n"
     )
     monkeypatch.setenv("ALCHEMUX_CONFIG_DIR", str(cfg_dir))

@@ -1,7 +1,12 @@
-# prek (pre-commit replacement) — run hooks on push and PR
+# prek (pre-commit replacement) — hygiene on PRs and main.
+# Tag/release publication does not use this workflow; see release.yml.
 # See https://github.com/j178/prek-action
 name: Prek checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
 jobs:
   prek:
     runs-on: ubuntu-latest

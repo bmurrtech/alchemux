@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-26
+
+Patch: first publishable cut of the unpublished 0.2.0 feature set, plus hygiene fixes and a split between prek CI and the uv release gate.
+
+### Changed
+
+- Split CI gates so prek stays a local pre-commit and PR/`main` hygiene check, pytest runs even when prek fails, and `v*` release publication gates on `uv lock --check`, pytest, `uv build`, and uvx smoke rather than prek
+
+### Fixed
+
+- Apply Ruff lint/format and end-of-file fixes so the tree matches prek hooks after the unpublished `v0.2.0` tag
+
 ## [0.2.0] — 2026-12-26
 
 Minor: on-device transcription, captions, optional summaries, local media input, plus the unpublished 0.1.8 debug and YouTube fixes.
@@ -233,7 +245,8 @@ UX polish release: quieter failures by default, guided FFmpeg checks in setup, O
 - Optional S3 / GCP upload, config doctor, video download support
 - Agent-oriented docs (`backend/AGENTS.md`) and contributor guide
 
-[Unreleased]: https://github.com/bmurrtech/alchemux/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/bmurrtech/alchemux/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/bmurrtech/alchemux/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/bmurrtech/alchemux/compare/v0.1.7...v0.2.0
 [0.1.8]: https://github.com/bmurrtech/alchemux/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/bmurrtech/alchemux/compare/v0.1.6...v0.1.7

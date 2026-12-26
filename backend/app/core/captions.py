@@ -116,9 +116,7 @@ def build_caption_cues(
     active_speakers = {e.speaker for e in filtered}
     is_multi_speaker = diarized and len(active_speakers) >= 2
     spk_map = speaker_display_map(filtered) if is_multi_speaker else {}
-    spk_num_map = {
-        spk: idx for idx, spk in enumerate(spk_map.keys(), start=1)
-    }
+    spk_num_map = {spk: idx for idx, spk in enumerate(spk_map.keys(), start=1)}
 
     raw_cues: list[tuple[int, int, tuple[str, ...], str, Optional[int]]] = []
     for entry in filtered:

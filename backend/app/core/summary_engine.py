@@ -49,7 +49,9 @@ _METAL_ERROR_MARKERS = (
 )
 
 _THOUGHT_BLOCK_PATTERNS = (
-    re.compile(r"<\|channel\|?>\s*thought\b.*?<\|?channel\|?>", re.DOTALL | re.IGNORECASE),
+    re.compile(
+        r"<\|channel\|?>\s*thought\b.*?<\|?channel\|?>", re.DOTALL | re.IGNORECASE
+    ),
     re.compile(r"<\|thought\|>.*?<\|/?thought\|>", re.DOTALL | re.IGNORECASE),
     re.compile(r"<\|think\|>.*?<\|/?think\|>", re.DOTALL | re.IGNORECASE),
     re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE),
@@ -492,9 +494,8 @@ def find_empty_or_placeholder_sections(
         next_line_idx = (
             headers[h_pos + 1][0] if h_pos + 1 < len(headers) else len(raw_lines)
         )
-        next_is_child = (
-            h_pos + 1 < len(headers)
-            and (is_wrapper or headers[h_pos + 1][1] > level)
+        next_is_child = h_pos + 1 < len(headers) and (
+            is_wrapper or headers[h_pos + 1][1] > level
         )
         body = raw_lines[line_idx + 1 : next_line_idx]
         if next_is_child:
@@ -614,7 +615,9 @@ def summarize_transcript(
     exe = str(binary or "llama-cli")
     run = runner or _default_runner
     instructions = _summary_instructions(prompt_text)
-    final_max_tokens = normalize_summary_max_tokens(max_tokens, default=FINAL_MAX_TOKENS)
+    final_max_tokens = normalize_summary_max_tokens(
+        max_tokens, default=FINAL_MAX_TOKENS
+    )
 
     def _progress(message: str) -> None:
         if on_progress is not None and message:

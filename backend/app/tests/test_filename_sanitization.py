@@ -57,12 +57,17 @@ def test_title_stem_preserves_internal_dots(
 
 def test_title_stem_accents_emojis_cjk_and_fallbacks() -> None:
     """Restricted mode folds accents and strips emojis; empty results use fallback."""
-    assert sanitize_title_stem("Café & Crème — 2.0", restricted=True) == "Cafe_Creme_2.0"
+    assert (
+        sanitize_title_stem("Café & Crème — 2.0", restricted=True) == "Cafe_Creme_2.0"
+    )
     assert (
         sanitize_title_stem("Café & Crème — 2.0", restricted=False)
         == "Café & Crème — 2.0"
     )
-    assert sanitize_title_stem("50% Faster Build 🚀🔥", restricted=True) == "50_Faster_Build"
+    assert (
+        sanitize_title_stem("50% Faster Build 🚀🔥", restricted=True)
+        == "50_Faster_Build"
+    )
     assert (
         sanitize_title_stem("50% Faster Build 🚀🔥", restricted=False)
         == "50% Faster Build 🚀🔥"
@@ -70,7 +75,10 @@ def test_title_stem_accents_emojis_cjk_and_fallbacks() -> None:
     # Compound emoji keeps U+200D ZWJ intact in unrestricted mode.
     family = "Team 👨‍👩‍👧‍👦 2.0"
     assert "\u200d" in sanitize_title_stem(family, restricted=False)
-    assert sanitize_title_stem("日本語 タイトル 2.0", restricted=False) == "日本語 タイトル 2.0"
+    assert (
+        sanitize_title_stem("日本語 タイトル 2.0", restricted=False)
+        == "日本語 タイトル 2.0"
+    )
     assert sanitize_title_stem("日本語 タイトル 2.0", restricted=True) == "2.0"
 
     assert sanitize_title_stem("", restricted=True) == "untitled"

@@ -76,7 +76,9 @@ def resolve_model_file(
                 ):
                     return candidate
 
-    root = Path(models_dir if models_dir is not None else (cache_dir or "")).expanduser()
+    root = Path(
+        models_dir if models_dir is not None else (cache_dir or "")
+    ).expanduser()
     if str(root):
         for candidate in _default_candidates(root, filename):
             if _matches(candidate, expected_size, expected_sha256):

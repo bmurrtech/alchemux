@@ -93,7 +93,16 @@ def main(argv: list[str]) -> int:
     tag = argv[1].strip()
     release = fetch_release(tag)
     entries = build_entries(release, tag)
-    print(json.dumps({"tag": tag, "asset_count": len(release.get("assets", [])), "entries": entries}, indent=2))
+    print(
+        json.dumps(
+            {
+                "tag": tag,
+                "asset_count": len(release.get("assets", [])),
+                "entries": entries,
+            },
+            indent=2,
+        )
+    )
     return 0
 
 

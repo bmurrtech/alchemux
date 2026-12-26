@@ -23,7 +23,6 @@ from app.core.local_media import (  # noqa: E402
     classify_input,
     codecs_fit_mp4,
     compute_file_sha256,
-    probe_local_media,
     select_audio_stream,
 )
 from app.core.speaker_timeline import SpeakerTurn  # noqa: E402
@@ -69,9 +68,24 @@ def test_classify_input_accepts_urls_and_all_supported_local_extensions(
 
 def test_select_audio_stream_priority_and_override() -> None:
     streams = [
-        {"index": 0, "codec_name": "aac", "disposition": {"default": 0}, "tags": {"language": "jpn"}},
-        {"index": 1, "codec_name": "aac", "disposition": {"default": 0}, "tags": {"language": "eng"}},
-        {"index": 2, "codec_name": "opus", "disposition": {"default": 1}, "tags": {"language": "spa"}},
+        {
+            "index": 0,
+            "codec_name": "aac",
+            "disposition": {"default": 0},
+            "tags": {"language": "jpn"},
+        },
+        {
+            "index": 1,
+            "codec_name": "aac",
+            "disposition": {"default": 0},
+            "tags": {"language": "eng"},
+        },
+        {
+            "index": 2,
+            "codec_name": "opus",
+            "disposition": {"default": 1},
+            "tags": {"language": "spa"},
+        },
     ]
     # Default-flagged stream wins over preferred language.
     idx, chosen = select_audio_stream(streams, preferred_language="eng")
@@ -79,8 +93,18 @@ def test_select_audio_stream_priority_and_override() -> None:
 
     # Without default flag, preferred language (ISO 639-1 or 639-2) wins over first stream.
     no_default = [
-        {"index": 0, "codec_name": "aac", "disposition": {"default": 0}, "tags": {"language": "jpn"}},
-        {"index": 1, "codec_name": "aac", "disposition": {"default": 0}, "tags": {"language": "en"}},
+        {
+            "index": 0,
+            "codec_name": "aac",
+            "disposition": {"default": 0},
+            "tags": {"language": "jpn"},
+        },
+        {
+            "index": 1,
+            "codec_name": "aac",
+            "disposition": {"default": 0},
+            "tags": {"language": "en"},
+        },
     ]
     idx_pref, _ = select_audio_stream(no_default, preferred_language="eng")
     assert idx_pref == 1
@@ -118,14 +142,31 @@ def test_primary_video_stream_spec_skips_attached_pic_and_hevc_sets_hvc1(
     src.write_bytes(b"mkv")
     ffprobe_payload = {
         "streams": [
-            {"index": 0, "codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}},
-            {"index": 1, "codec_type": "video", "codec_name": "hevc", "disposition": {"attached_pic": 0}},
-            {"index": 2, "codec_type": "audio", "codec_name": "aac", "disposition": {"default": 1}},
+            {
+                "index": 0,
+                "codec_type": "video",
+                "codec_name": "mjpeg",
+                "disposition": {"attached_pic": 1},
+            },
+            {
+                "index": 1,
+                "codec_type": "video",
+                "codec_name": "hevc",
+                "disposition": {"attached_pic": 0},
+            },
+            {
+                "index": 2,
+                "codec_type": "audio",
+                "codec_name": "aac",
+                "disposition": {"default": 1},
+            },
         ],
         "format": {"duration": "2.0"},
         "chapters": [],
     }
-    monkeypatch.setattr(local_media, "find_ffprobe_binary", lambda: Path("/usr/bin/ffprobe"))
+    monkeypatch.setattr(
+        local_media, "find_ffprobe_binary", lambda: Path("/usr/bin/ffprobe")
+    )
     monkeypatch.setattr(
         local_media,
         "run_cancellable",
@@ -144,7 +185,9 @@ def test_primary_video_stream_spec_skips_attached_pic_and_hevc_sets_hvc1(
         out_path.write_bytes(b"mp4")
         return out_path
 
-    monkeypatch.setattr(local_media, "find_ffmpeg_binary", lambda: Path("/usr/bin/ffmpeg"))
+    monkeypatch.setattr(
+        local_media, "find_ffmpeg_binary", lambda: Path("/usr/bin/ffmpeg")
+    )
     monkeypatch.setattr(local_media, "_atomic_ffmpeg_write", fake_atomic)
     res = local_media.seal_local_video(
         src,
@@ -201,7 +244,9 @@ def test_normalize_argv_and_url_input_accept_local_media_files(tmp_path: Path) -
                 assert value2 == str(sample)
 
 
-@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg/ffprobe required for local media tests")
+@pytest.mark.skipif(
+    not HAS_FFMPEG, reason="ffmpeg/ffprobe required for local media tests"
+)
 def test_cli_local_audio_seal_provenance_and_video_warn_skip(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -217,7 +262,15 @@ def test_cli_local_audio_seal_provenance_and_video_warn_skip(
     )
     src = tmp_path / "my-talk.wav"
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", str(src)],
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            str(src),
+        ],
         check=True,
         capture_output=True,
     )
@@ -243,7 +296,9 @@ def test_cli_local_audio_seal_provenance_and_video_warn_skip(
     assert "## Audio Track" in text
 
 
-@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg/ffprobe required for local media tests")
+@pytest.mark.skipif(
+    not HAS_FFMPEG, reason="ffmpeg/ffprobe required for local media tests"
+)
 def test_cli_local_video_remux_and_normalize_and_leading_dash_path(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -320,7 +375,15 @@ def test_cli_local_video_remux_and_normalize_and_leading_dash_path(
     # 3. Leading-dash filename passed safely after '--' via CLI.
     dash_file = tmp_path / "-dash-clip.wav"
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=1", str(dash_file)],
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=330:duration=1",
+            str(dash_file),
+        ],
         check=True,
         capture_output=True,
     )
@@ -365,13 +428,17 @@ def test_cli_local_video_remux_and_normalize_and_leading_dash_path(
     assert "track 2/2" in comp_tr2
     assert "lang=spa" in comp_tr2
 
-    res_bad_tr = CliRunner().invoke(app, ["--plain", "--audio-track", "5", str(multi_mkv)])
+    res_bad_tr = CliRunner().invoke(
+        app, ["--plain", "--audio-track", "5", str(multi_mkv)]
+    )
     combined_bad_tr = (res_bad_tr.stdout or "") + (res_bad_tr.stderr or "")
     assert res_bad_tr.exit_code == 4, combined_bad_tr
     assert "out of range" in combined_bad_tr.lower()
 
 
-@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg/ffprobe required for local media tests")
+@pytest.mark.skipif(
+    not HAS_FFMPEG, reason="ffmpeg/ffprobe required for local media tests"
+)
 def test_cli_local_unsupported_and_no_audio_fail_fast(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -381,8 +448,7 @@ def test_cli_local_unsupported_and_no_audio_fail_fast(
     out_dir.mkdir()
     (cfg_dir / ".env").write_text("")
     (cfg_dir / "config.toml").write_text(
-        f'[paths]\noutput_dir = "{out_dir.as_posix()}"\n'
-        "[ui]\nauto_open = false\n"
+        f'[paths]\noutput_dir = "{out_dir.as_posix()}"\n' "[ui]\nauto_open = false\n"
     )
     monkeypatch.setenv("ALCHEMUX_CONFIG_DIR", str(cfg_dir))
 

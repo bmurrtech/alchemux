@@ -290,7 +290,11 @@ def select_audio_stream(
         )
 
     if audio_track is not None:
-        if isinstance(audio_track, bool) or audio_track < 1 or audio_track > len(audio_streams):
+        if (
+            isinstance(audio_track, bool)
+            or audio_track < 1
+            or audio_track > len(audio_streams)
+        ):
             raise LocalMediaError(
                 f"--audio-track {audio_track} is out of range "
                 f"(file has {len(audio_streams)} audio stream(s); valid range 1..{len(audio_streams)})."
@@ -561,7 +565,9 @@ def _atomic_ffmpeg_write(args_template: list[str], output_path: Path) -> Path:
                 f"FFmpeg failed sealing '{output_path.name}': {err[:200] or completed.returncode}"
             )
         if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
-            raise LocalMediaError(f"FFmpeg produced an empty output: {output_path.name}")
+            raise LocalMediaError(
+                f"FFmpeg produced an empty output: {output_path.name}"
+            )
         tmp_path.replace(output_path)
         return output_path
     except Exception:

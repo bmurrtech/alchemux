@@ -22,9 +22,7 @@ def _unregister_proc(proc: subprocess.Popen) -> None:
         _ACTIVE_PROCS.discard(proc)
 
 
-def terminate_process_tree(
-    proc: subprocess.Popen, *, grace_sec: float = 2.0
-) -> None:
+def terminate_process_tree(proc: subprocess.Popen, *, grace_sec: float = 2.0) -> None:
     """Terminate a subprocess and its process group/children, escalating to kill."""
     if proc.poll() is not None:
         return

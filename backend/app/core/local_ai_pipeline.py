@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
-from app.core.hardware import pick_tier, probe_hardware_preinstall, probe_hardware_runtime
+from app.core.hardware import (
+    pick_tier,
+    probe_hardware_preinstall,
+    probe_hardware_runtime,
+)
 from app.core.local_ai_config import (
     DEFAULT_DIARIZER_MODEL,
     DEFAULT_SUMMARY_MAX_TOKENS,
@@ -299,7 +303,9 @@ def run_local_ai(
         stt_spec = get_model(stt_model)
         summary_spec = get_model(summary_model) if run_summarize else None
         use_30b = is_30b_stt_model(stt_model)
-        diar_spec = get_model(DEFAULT_DIARIZER_MODEL) if (diarize and not use_30b) else None
+        diar_spec = (
+            get_model(DEFAULT_DIARIZER_MODEL) if (diarize and not use_30b) else None
+        )
         vad_spec = get_model(DEFAULT_VAD_MODEL)
 
         # Resolve existing runtimes first without network side effects.
@@ -331,9 +337,15 @@ def run_local_ai(
 
         # If audio.cpp runtime is absent and unsupported on this target (e.g. ARM64), fail early.
         audiocpp_art = select_runtime_artifact(engine="audiocpp", backend=pref_backend)
-        if audiocpp_bin is None and runtime_lookup is None and not audiocpp_art.get("url"):
+        if (
+            audiocpp_bin is None
+            and runtime_lookup is None
+            and not audiocpp_art.get("url")
+        ):
             st = describe_runtime_status(rt_root, "audiocpp", backend=pref_backend)
-            return LocalAiResult(error=st.detail or "Local STT is unavailable on this platform.")
+            return LocalAiResult(
+                error=st.detail or "Local STT is unavailable on this platform."
+            )
 
         # Resolve existing models (note: diarizer only when enabled on 0.6B).
         stt_model_path, missing_sidecars = _resolve_with_sidecars(
@@ -514,7 +526,11 @@ def run_local_ai(
             )
 
         # Verify required loader families on real managed binaries (not version checks).
-        if runtime_lookup is None and audiocpp_status is not None and audiocpp_status.outdated:
+        if (
+            runtime_lookup is None
+            and audiocpp_status is not None
+            and audiocpp_status.outdated
+        ):
             loaders = list_audiocpp_loaders(audiocpp_bin)
             if loaders and not REQUIRED_AUDIOCPP_FAMILIES.issubset(loaders):
                 missing_fam = ", ".join(sorted(REQUIRED_AUDIOCPP_FAMILIES - loaders))
@@ -548,7 +564,7 @@ def run_local_ai(
             decoder_bytes = int(stt_spec.get("size") or 0)
             if hardware == "cpu":
                 notices.append(
-                    "Running 30B model on CPU (explicit hardware = \"cpu\"); expect slow processing."
+                    'Running 30B model on CPU (explicit hardware = "cpu"); expect slow processing.'
                 )
                 run_backend = "cpu"
             else:
@@ -562,7 +578,7 @@ def run_local_ai(
                         error=(
                             "Insufficient GPU VRAM/RAM for 30B model "
                             "(never auto-degrades to CPU). Switch to "
-                            "`nemotron-3.5-asr-0.6b` or set `local_ai.hardware = \"cpu\"`."
+                            '`nemotron-3.5-asr-0.6b` or set `local_ai.hardware = "cpu"`.'
                         )
                     )
                 if tier == "B_30B_offload":
@@ -598,7 +614,9 @@ def run_local_ai(
             translated_from = ""
 
         effective_save_timeline = (
-            bool(save_seglst) if save_seglst is not None else bool(save_speaker_timeline)
+            bool(save_seglst)
+            if save_seglst is not None
+            else bool(save_speaker_timeline)
         )
         # FR-11: --translate-to skips SRT, VTT, and speaker timeline sidecars.
         is_translation = bool((translate_to or "").strip())

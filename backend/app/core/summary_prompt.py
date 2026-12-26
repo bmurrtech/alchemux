@@ -25,9 +25,7 @@ def default_summary_prompt_path(config_dir: PathLike) -> Path:
     return Path(config_dir) / PROMPT_FILENAME
 
 
-def resolve_summary_prompt_path(
-    config_dir: PathLike, configured: str = ""
-) -> Path:
+def resolve_summary_prompt_path(config_dir: PathLike, configured: str = "") -> Path:
     """Resolve the configured prompt path, or the default beside config."""
     raw = (configured or "").strip()
     if not raw:
@@ -47,9 +45,7 @@ def _read_nonempty(path: Path) -> Optional[str]:
     return text
 
 
-def load_summary_prompt(
-    config_dir: PathLike, configured: str = ""
-) -> str:
+def load_summary_prompt(config_dir: PathLike, configured: str = "") -> str:
     """Load the user prompt, or the shipped prompt when that file is missing or empty."""
     text = _read_nonempty(resolve_summary_prompt_path(config_dir, configured))
     if text is not None:
