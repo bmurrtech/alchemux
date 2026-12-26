@@ -255,7 +255,11 @@ def test_arcane_console_pulse_borders_and_wave_header() -> None:
     out_buf = io.StringIO()
     err_buf = io.StringIO()
     ac.console = Console(
-        file=out_buf, force_terminal=True, width=90, color_system="truecolor"
+        file=out_buf,
+        force_terminal=True,
+        width=90,
+        color_system="truecolor",
+        legacy_windows=False,
     )
     ac.err_console = Console(
         file=err_buf,
@@ -263,6 +267,7 @@ def test_arcane_console_pulse_borders_and_wave_header() -> None:
         force_terminal=True,
         width=90,
         color_system="truecolor",
+        legacy_windows=False,
     )
 
     ac.print_phase_header("⚗ DISTILLING")

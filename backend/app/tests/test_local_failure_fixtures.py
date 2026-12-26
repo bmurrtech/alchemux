@@ -247,6 +247,8 @@ def test_sigint_exits_130_without_debug_bundle(tmp_path: Path) -> None:
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
         "env": env,
         "cwd": str(REPO_ROOT),
     }
@@ -274,7 +276,8 @@ def test_sigint_exits_130_without_debug_bundle(tmp_path: Path) -> None:
             proc.communicate(timeout=5)
         server.shutdown()
     combined = (stdout or "") + (stderr or "")
-    assert proc.returncode == 130, combined
+    expected_codes = (130, 0xC000013A) if os.name == "nt" else (130,)
+    assert proc.returncode in expected_codes, combined
     assert "Run alchemux debug" not in combined
     assert list(tmp_path.rglob("bundle.md")) == []
 
