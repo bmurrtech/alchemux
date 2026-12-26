@@ -2,6 +2,8 @@
 
 **Arcane Terminology Reference**
 
+Visual styling, colors, box borders, motion, and CI invariants: [design-standards.md](design-standards.md). This file remains the single source of truth for arcane ↔ technical terminology and stage sigils.
+
 This document explains the arcane terminology used in Alchemux's output.
 For the complete visual legend with sigils and formatting.
 

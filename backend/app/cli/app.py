@@ -58,8 +58,10 @@ def _command_plain_flag(command: str) -> bool:
 app = typer.Typer(
     name=APP_NAME,
     help="Arcane media transmutation",
+    epilog='Examples:  alchemux "https://youtu.be/…"  ·  alchemux ./talk.mp4 --transcribe  ·  amx setup',
     add_completion=False,
     no_args_is_help=False,  # Allow default command to handle no args
+    rich_markup_mode="rich",
 )
 
 # Import commands (but don't register as visible subcommands)
@@ -137,12 +139,17 @@ def main(
         is_eager=True,
     ),
     clipboard: bool = typer.Option(
-        False, "--clipboard", "-p", help="Use URL from clipboard (paste)"
+        False,
+        "--clipboard",
+        "-p",
+        help="Use URL from clipboard (paste)",
+        rich_help_panel="Storage & Config",
     ),
     debug: bool = typer.Option(
         False,
         "--debug",
         help="Enable debug mode (one-time override)",
+        rich_help_panel="Display & Diagnostics",
     ),
     accept_eula: bool = typer.Option(
         False,
@@ -155,71 +162,101 @@ def main(
         None, help="Source URL or local media file path to transmute"
     ),
     flac: bool = typer.Option(
-        False, "--flac", help="FLAC 16kHz mono conversion (one-time override)"
+        False,
+        "--flac",
+        help="FLAC 16kHz mono conversion (one-time override)",
+        rich_help_panel="Media & Output",
     ),
     video: bool = typer.Option(
-        False, "--video", help="Enable video download (one-time override)"
+        False,
+        "--video",
+        help="Enable video download (one-time override)",
+        rich_help_panel="Media & Output",
     ),
     local: bool = typer.Option(
-        False, "--local", help="Save to local storage (one-time override)"
+        False,
+        "--local",
+        help="Save to local storage (one-time override)",
+        rich_help_panel="Storage & Config",
     ),
     s3: bool = typer.Option(
-        False, "--s3", help="Upload to S3 storage (one-time override)"
+        False,
+        "--s3",
+        help="Upload to S3 storage (one-time override)",
+        rich_help_panel="Storage & Config",
     ),
     gcp: bool = typer.Option(
-        False, "--gcp", help="Upload to GCP storage (one-time override)"
+        False,
+        "--gcp",
+        help="Upload to GCP storage (one-time override)",
+        rich_help_panel="Storage & Config",
     ),
     verbose: bool = typer.Option(
-        False, "--verbose", help="Enable verbose logging (one-time override)"
+        False,
+        "--verbose",
+        help="Enable verbose logging (one-time override)",
+        rich_help_panel="Display & Diagnostics",
     ),
     plain: bool = typer.Option(
-        False, "--plain", help="Disable colors and animations (one-time override)"
+        False,
+        "--plain",
+        help="Disable colors and animations (one-time override)",
+        rich_help_panel="Display & Diagnostics",
     ),
     no_config: bool = typer.Option(
         False,
         "--no-config",
         help="Ephemeral mode; use with --download-dir",
+        rich_help_panel="Storage & Config",
     ),
     download_dir: Optional[str] = typer.Option(
         None,
         "--download-dir",
         help="Directory for downloaded/converted files",
+        rich_help_panel="Storage & Config",
     ),
     transcribe: bool = typer.Option(
         False,
         "--transcribe",
         help="Run local STT for this invocation (one-time override)",
+        rich_help_panel="Local AI",
     ),
     no_transcribe: bool = typer.Option(
         False,
         "--no-transcribe",
         help="Skip local STT and summary for this invocation",
+        rich_help_panel="Local AI",
     ),
     no_summarize: bool = typer.Option(
         False,
         "--no-summarize",
         help="Keep the transcript and skip local summary for this invocation",
+        rich_help_panel="Local AI",
     ),
     overwrite: bool = typer.Option(
         False,
         "--overwrite",
         help="Overwrite existing output files without prompting (one-time override)",
+        rich_help_panel="Media & Output",
     ),
     language: Optional[str] = typer.Option(
         None,
         "--language",
         help="Source language hint for local STT (e.g. auto, en, es; one-time override)",
+        rich_help_panel="Local AI",
     ),
     translate_to: Optional[str] = typer.Option(
         None,
         "--translate-to",
         help="Translate speech to target language (30B model only, 'en' in v1; one-time override)",
+        rich_help_panel="Local AI",
     ),
     audio_track: Optional[int] = typer.Option(
         None,
         "--audio-track",
         min=1,
         help="1-based audio stream index for local multi-track media files (one-time override)",
+        rich_help_panel="Media & Output",
     ),
     # Note: Removed --audio-format, --video-format, --save-path per simplified CLI design
     # Use `alchemux config` wizard for persistent configuration changes

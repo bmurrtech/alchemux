@@ -3,8 +3,11 @@ Arcane output console using Rich for stylized ritual output.
 """
 
 import os
+import time
 from typing import Optional
+from rich import box
 from rich.console import Console
+from rich.live import Live
 from rich.progress import (
     Progress,
     SpinnerColumn,
@@ -17,6 +20,61 @@ from rich.progress import (
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.table import Table
+from rich.text import Text
+
+
+def is_no_color_env() -> bool:
+    """Return True when NO_COLOR requests unstyled output."""
+    return os.getenv("NO_COLOR", "").strip().lower() not in ("", "0", "false", "no")
+
+
+_is_no_color_env = is_no_color_env
+
+
+class _AICadenceRenderable:
+    """Animated bold-magenta diamond cadence for active local AI stages."""
+
+    def __init__(
+        self,
+        cadence: list[str],
+        sigil: str,
+        stage_label: str,
+        col_width: int,
+        message: str,
+    ) -> None:
+        self._cadence = cadence
+        self._sigil = sigil
+        self._stage_label = stage_label
+        self._col_width = col_width
+        self._message = message
+        self._started = time.monotonic()
+
+    def __rich__(self) -> Text:
+        elapsed = time.monotonic() - self._started
+        idx = int(elapsed * 6) % len(self._cadence)
+        glyph = self._cadence[idx]
+        return Text.assemble(
+            (f"{glyph} ", "bold magenta"),
+            (f"{self._sigil} ", "bold magenta"),
+            (f"{self._stage_label:<{self._col_width}} ", "bold"),
+            (self._message, ""),
+            (f"  {elapsed:.1f}s", "dim"),
+        )
+
+
+class _StaticStageStatus:
+    """Single-line non-animated stand-in for Rich Console.status()."""
+
+    def __init__(self, console: Console, line: str) -> None:
+        self._console = console
+        self._line = line
+
+    def __enter__(self) -> "_StaticStageStatus":
+        self._console.print(self._line, markup=False, highlight=False)
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        return False
 
 
 class ArcaneConsole:
@@ -141,8 +199,11 @@ class ArcaneConsole:
         "SEAL COMPLETE": "SAVE COMPLETE",
     }
 
-    # Pulse marks for progress animation
+    # Pulse marks for active I/O progress animation
     PULSE_MARKS = ["◐", "◓", "◑", "◒"]
+
+    # Cadence glyphs for active on-device local AI stages
+    AI_CADENCE = ["◇", "◈", "◆", "◈"]
 
     # Stage-to-spinner mapping (non-emoji spinners only)
     # Reference: python -m rich.spinner
@@ -168,7 +229,12 @@ class ArcaneConsole:
         "save": "toggle3",
     }
 
-    def __init__(self, plain: bool = False, arcane_terms: Optional[bool] = None):
+    def __init__(
+        self,
+        plain: bool = False,
+        arcane_terms: Optional[bool] = None,
+        animations: bool = True,
+    ):
         """
         Initialize ArcaneConsole.
 
@@ -176,8 +242,10 @@ class ArcaneConsole:
             plain: If True, disable colors and animations (for CI/logs)
             arcane_terms: If False, use technical terms instead of arcane.
                          If None, reads from ARCANE_TERMS env var (default: True)
+            animations: If False, keep colors/layout while disabling live motion.
         """
-        self.plain = plain or os.getenv("NO_COLOR", "").lower() in ("1", "true", "yes")
+        self.plain = plain or _is_no_color_env()
+        self.animations = bool(animations) and not self.plain
 
         # Determine arcane_terms setting
         if arcane_terms is None:
@@ -186,19 +254,30 @@ class ArcaneConsole:
         else:
             self.arcane_terms = arcane_terms
 
-        # Create console instances
-        self.console = Console(force_terminal=not self.plain, no_color=self.plain)
+        # Never force ANSI on non-TTY / piped output, --plain, or NO_COLOR.
+        force_term = False if self.plain else None
+        self.console = Console(force_terminal=force_term, no_color=self.plain)
         self.err_console = Console(
-            stderr=True, force_terminal=not self.plain, no_color=self.plain
+            stderr=True, force_terminal=force_term, no_color=self.plain
         )
 
-        # Color styles
+        # Alchemical Pulse semantic palette (color always paired with glyph + text)
         self.colors = {
+            "brand": "gold3" if not self.plain else None,
+            "ai": "magenta" if not self.plain else None,
             "success": "green" if not self.plain else None,
             "processing": "cyan" if not self.plain else None,
             "warning": "yellow" if not self.plain else None,
             "error": "bold red" if not self.plain else None,
         }
+
+    def _use_motion(self) -> bool:
+        """True only when live spinners/progress bars are safe and enabled."""
+        return bool(self.animations and not self.plain and self.console.is_terminal)
+
+    def _stage_col_width(self) -> int:
+        """Column width that fits longest stage label without wrapping."""
+        return 10 if self.arcane_terms else 16
 
     def _translate_stage(self, stage: str) -> str:
         """Translate stage name from arcane to technical if needed."""
@@ -267,31 +346,54 @@ class ArcaneConsole:
         else:
             self.console.print(text)
 
-    def stage_status(self, stage: str, message: str):
+    def stage_status(self, stage: str, message: str, *, ai: bool = False):
         """
         Show a status spinner for a stage (e.g., "checking URL...").
         Use with context manager for automatic spinner.
 
         Uses stage-consistent non-emoji spinners from SPINNER_MAP.
+        Degrades to a single static line when --plain, NO_COLOR, animations=False,
+        or stdout is not a TTY.
 
         Args:
             stage: Stage name
             message: Status message
+            ai: Use the magenta local-AI accent when True
 
         Returns:
-            Console status context manager
+            Console status context manager (or static single-line fallback)
         """
         sigil = self.SIGILS.get(stage, "")
-        _display_stage = self._translate_stage(stage)
+        display_stage = self._translate_stage(stage)
         display_message = self._translate_message(message)
+
+        if not self._use_motion():
+            col_w = self._stage_col_width()
+            line = f"{sigil} {display_stage:<{col_w}} {display_message}"
+            return _StaticStageStatus(self.console, line)
+
+        if ai:
+            renderable = _AICadenceRenderable(
+                self.AI_CADENCE,
+                sigil,
+                display_stage,
+                self._stage_col_width(),
+                display_message,
+            )
+            return Live(
+                renderable,
+                console=self.console,
+                refresh_per_second=6,
+                transient=True,
+            )
 
         # Get stage-specific spinner (non-emoji only)
         spinner = self.SPINNER_MAP.get(stage, "dots")
 
         return self.console.status(
-            f"[bold]{sigil}[/bold] {display_message}",
+            f"[bold cyan]{sigil}[/bold cyan] {display_message}",
             spinner=spinner,
-            spinner_style="cyan" if not self.plain else None,
+            spinner_style="cyan",
         )
 
     def stage_ok(
@@ -308,11 +410,21 @@ class ArcaneConsole:
         sigil = self.SIGILS.get(stage, "")
         display_stage = self._translate_stage(stage)
         display_message = self._translate_message(message)
+        col_w = self._stage_col_width()
 
-        # Use Table.grid for consistent alignment
+        if self.plain:
+            suffix = f" ({duration})" if duration else ""
+            self.console.print(
+                f"{sigil} {display_stage:<{col_w}} ✓ {display_message}{suffix}",
+                markup=False,
+                highlight=False,
+            )
+            return
+
+        # Use Table.grid for consistent alignment without wrapping technical labels
         t = Table.grid(padding=(0, 1))
         t.add_column(width=2, style="bold")
-        t.add_column(width=12, style="bold")
+        t.add_column(width=col_w, style="bold", no_wrap=True)
         t.add_column()
 
         if duration:
@@ -325,6 +437,29 @@ class ArcaneConsole:
             t.add_row(f"{sigil}", display_stage, f"[green]✓[/green] {display_message}")
 
         self.console.print(t)
+
+    def print_warning(self, stage: str, message: str, *, stderr: bool = False) -> None:
+        """Print an aligned non-fatal warning row using the unified `!` glyph."""
+        sigil = self.SIGILS.get(stage, "!")
+        display_stage = self._translate_stage(stage)
+        display_message = self._translate_message(message)
+        col_w = self._stage_col_width()
+        target = self.err_console if stderr else self.console
+
+        if self.plain:
+            target.print(
+                f"{sigil} {display_stage:<{col_w}} ! {display_message}",
+                markup=False,
+                highlight=False,
+            )
+            return
+
+        t = Table.grid(padding=(0, 1))
+        t.add_column(width=2, style="bold")
+        t.add_column(width=col_w, style="bold", no_wrap=True)
+        t.add_column()
+        t.add_row(f"{sigil}", display_stage, f"[yellow]![/yellow] {display_message}")
+        target.print(t)
 
     def print_success(
         self, stage: str, message: str, status: Optional[str] = None
@@ -348,15 +483,24 @@ class ArcaneConsole:
 
     def print_phase_header(self, phase: str) -> None:
         """
-        Print phase header using arcane glyph pattern.
+        Print responsive phase header using Alchemical Pulse wave Rule.
 
         Args:
-            phase: Phase name (e.g., "⚗ DISTILL", "⌘ MUX")
+            phase: Phase name (e.g., "⚗ DISTILLING", "⌘ MUXING")
         """
-        # Translate phase header if needed
         display_phase = self._translate_phase_header(phase)
-        # Use arcane glyph pattern with phase name
-        self.console.print(f"~∿~∿~∿~∿~∿~∿~ [dim]⟦{display_phase}⟧[/dim] ~∿~∿~∿~∿~∿~∿~")
+        if self.plain:
+            self.console.print(
+                f"~~ ⟦ {display_phase} ⟧ ~~", markup=False, highlight=False
+            )
+            return
+        self.console.print(
+            Rule(
+                f"[bold gold3]⟦ {display_phase} ⟧[/bold gold3]",
+                characters="~∿",
+                style="dim",
+            )
+        )
 
     def print_progress(
         self, stage: str, percent: int, status: str, pulse: Optional[str] = None
@@ -437,7 +581,10 @@ class ArcaneConsole:
                 TextColumn(f"[bold]{sigil}[/bold]"),
                 TextColumn("[bold]{task.fields[stage]}[/bold]"),
                 BarColumn(
-                    bar_width=None, complete_style="green", finished_style="green"
+                    bar_width=None,
+                    complete_style="cyan",
+                    finished_style="green",
+                    pulse_style="gold3",
                 ),
                 TaskProgressColumn(),
                 TextColumn("|"),
@@ -452,7 +599,7 @@ class ArcaneConsole:
             console=self.console,
             transient=False,
             expand=True,
-            disable=self.plain,
+            disable=not self._use_motion(),
         )
 
         return progress
@@ -554,36 +701,50 @@ class ArcaneConsole:
 
         if self.arcane_terms:
             action = "bottled"
-            box_title = "SEAL COMPLETE"
+            title_head = "SEAL COMPLETE"
         else:
             action = "saved"
-            box_title = "SAVE COMPLETE"
-        if title_base:
-            box_title = f"{box_title} — {title_base}"
+            title_head = "SAVE COMPLETE"
+        plain_title = f"{title_head} — {title_base}" if title_base else title_head
 
         show_ext = len(display_pairs) > 1
+        if self.plain:
+            header = f"=== {plain_title} ==="
+            self.console.print(header, markup=False, highlight=False)
+            for ext, path_or_url in display_pairs:
+                if show_ext and ext:
+                    line = f"[■] .{ext} {action} -> {path_or_url}"
+                else:
+                    line = f"[■] {action} -> {path_or_url}"
+                self.console.print(line, markup=False, highlight=False)
+            self.console.print("=" * len(header), markup=False, highlight=False)
+            return
+
         content_lines = []
         for ext, path_or_url in display_pairs:
             if show_ext and ext:
-                prefix = f"[bold][■][/bold] .{ext} {action} → "
+                prefix = f"[bold green]■[/bold green] [bold].{ext}[/bold] {action} → "
             else:
-                prefix = f"[bold][■][/bold] {action} → "
+                prefix = f"[bold green]■[/bold green] {action} → "
             content_lines.append(prefix + f"[dim]{path_or_url}[/dim]")
         content = "\n".join(content_lines)
 
-        panel_style = self.colors["success"] if self.colors["success"] else "default"
+        rich_title = f"[bold green]{title_head}[/bold green]"
+        if title_base:
+            rich_title = f"{rich_title} [dim]— {title_base}[/dim]"
         self.console.print(
             Panel.fit(
                 content,
-                title=box_title,
-                border_style=panel_style,
+                title=rich_title,
+                border_style="green",
+                box=box.DOUBLE,
                 padding=(0, 1),
             )
         )
 
     def print_fractured_box(self, entries: list) -> None:
         """
-        Print FRACTURED box (red outline) for failed saves.
+        Print FRACTURED box (HEAVY red outline) for failed saves.
         entries = [(ext_or_type, cause), ...]
         Arcane: "⟬⌿⟭ [.ext] fractured | cause: cause"
         Tech: "[×] [.ext] save failed | cause: cause"
@@ -594,16 +755,26 @@ class ArcaneConsole:
             sigil, label = "⟬⌿⟭", "fractured"
         else:
             sigil, label = "[×]", "save failed"
-        content_lines = [
+        plain_lines = [
             f"{sigil} [.{ext}] {label} | cause: {cause}" for ext, cause in entries
         ]
-        content = "\n".join(content_lines)
-        style = self.colors["error"] or "red"
+        if self.plain:
+            header = "=== FRACTURED ==="
+            self.err_console.print(header, markup=False, highlight=False)
+            for line in plain_lines:
+                self.err_console.print(line, markup=False, highlight=False)
+            self.err_console.print("=" * len(header), markup=False, highlight=False)
+            return
+        content = "\n".join(
+            f"[bold red]{sigil}[/bold red] [.{ext}] {label} | cause: {cause}"
+            for ext, cause in entries
+        )
         self.err_console.print(
             Panel.fit(
                 content,
-                title="FRACTURED",
-                border_style=style,
+                title="[bold red]FRACTURED[/bold red]",
+                border_style="red",
+                box=box.HEAVY,
                 padding=(0, 1),
             )
         )
@@ -651,10 +822,10 @@ class ArcaneConsole:
         # Apply gold color via Rich if not in plain mode
         if not self.plain:
             for line in banner_lines:
-                self.console.print(line, style="yellow", highlight=False)
+                self.console.print(line, style="yellow", markup=False, highlight=False)
         else:
-            # Plain mode - no color, print exactly as-is
+            # Plain mode - no color, print exactly as-is via bound console
             for line in banner_lines:
-                print(line)
+                self.console.print(line, markup=False, highlight=False)
 
-        print()
+        self.console.print()

@@ -209,12 +209,12 @@ def test_downloader_wires_restrict_filenames_and_escapes_percent_in_outtmpl(
     with yt_dlp.YoutubeDL({**opts_tmpl, "quiet": True}) as ydl:
         fn = ydl.prepare_filename({"title": "WRONG_TITLE", "ext": "mp3", "id": "1"})
     assert "WRONG_TITLE" not in fn
-    assert fn.endswith("Save %(title)s here/Save %(title)s here.mp3")
+    assert fn.replace("\\", "/").endswith("Save %(title)s here/Save %(title)s here.mp3")
 
     opts_pct = dl._build_ydl_opts("50% Faster Build", audio_format="mp3")
     with yt_dlp.YoutubeDL({**opts_pct, "quiet": True}) as ydl:
         fn_pct = ydl.prepare_filename({"title": "WRONG", "ext": "mp3", "id": "2"})
-    assert fn_pct.endswith("50% Faster Build/50% Faster Build.mp3")
+    assert fn_pct.replace("\\", "/").endswith("50% Faster Build/50% Faster Build.mp3")
 
     abs_base = out_dir / "50% Abs"
     opts_abs = dl._build_ydl_opts(str(abs_base), audio_format="mp3")

@@ -241,7 +241,7 @@ def _make_local_ai_status_handler(console: ArcaneConsole, *, interactive: bool):
     }
     stage_started = {"at": _time.monotonic(), "name": ""}
     live_status = {"cm": None}
-    use_spinner = bool(interactive and not console.plain)
+    use_spinner = bool(interactive and console._use_motion())
 
     def _close_status() -> None:
         cm = live_status["cm"]
@@ -284,7 +284,7 @@ def _make_local_ai_status_handler(console: ArcaneConsole, *, interactive: bool):
             _close_status()
             stage_name = labels.get(stage, ("profile", message))[0]
             if use_spinner:
-                live_status["cm"] = console.stage_status(stage_name, message)
+                live_status["cm"] = console.stage_status(stage_name, message, ai=True)
                 live_status["cm"].__enter__()
             else:
                 console.print_stage(stage_name, message)
@@ -293,7 +293,7 @@ def _make_local_ai_status_handler(console: ArcaneConsole, *, interactive: bool):
         elif detail.startswith("summarizing part"):
             _close_status()
             if use_spinner:
-                live_status["cm"] = console.stage_status("profile", detail)
+                live_status["cm"] = console.stage_status("profile", detail, ai=True)
                 live_status["cm"].__enter__()
             else:
                 console.print_stage("profile", detail)
@@ -501,10 +501,10 @@ def _run_local_ai_with_companions(
                 if sidecar_path is not None:
                     written_this_run.add(Path(sidecar_path).resolve())
             if ai_result.notice:
-                console.console.print(f"[yellow]![/yellow]  {ai_result.notice}")
+                console.print_warning("scry", ai_result.notice)
             if ai_result.error:
-                console.console.print(
-                    f"[yellow]![/yellow]  Local AI note (seal preserved): {ai_result.error}"
+                console.print_warning(
+                    "scry", f"Local AI note (seal preserved): {ai_result.error}"
                 )
                 if logger is not None:
                     logger.debug(f"Local AI soft-fail: {ai_result.error}")
@@ -632,12 +632,18 @@ def distill(
     else:
         config = ConfigManager()
 
-    # Initialize console: arcane_terms from config (product.arcane_terms) then env fallback
+    # Initialize console: arcane_terms and [ui] preferences from config, env fallback
     arcane_terms_str = (
         config.get("product.arcane_terms") or config.get("ARCANE_TERMS") or "true"
     ).lower()
     arcane_terms = arcane_terms_str in ("1", "true", "yes")
-    console = ArcaneConsole(plain=plain, arcane_terms=arcane_terms)
+    plain_cfg = config.get_bool("ui.plain", default=False)
+    anim_cfg = config.get_bool("ui.animations", default=True)
+    console = ArcaneConsole(
+        plain=(plain or plain_cfg),
+        arcane_terms=arcane_terms,
+        animations=anim_cfg,
+    )
 
     # Set up logging with RichHandler (pass console for clean output)
     if debug:
@@ -695,8 +701,10 @@ def distill(
         required_vars = ["paths.output_dir"]
         is_valid, missing = config.validate_required(required_vars)
         if not is_valid:
-            console.err_console.print(
-                f"⚠️  Missing required configuration: {', '.join(missing)}"
+            console.print_warning(
+                "scribe",
+                f"Missing required configuration: {', '.join(missing)}",
+                stderr=True,
             )
             console.err_console.print(
                 "   Please run 'alchemux setup' to repair configuration.\n"
@@ -846,8 +854,9 @@ def distill(
     if video_format and video_enabled:
         formats_to_produce = [video_format.lower()]  # one explicit video run
     elif video_format and not video_enabled:
-        console.console.print(
-            "[yellow]⚠[/yellow]  Video download is disabled in config (`media.video.enabled=false`), ignoring --video-format."
+        console.print_warning(
+            "vessel",
+            "Video download is disabled in config (`media.video.enabled=false`), ignoring --video-format.",
         )
         enabled = config.get_list("media.audio.enabled_formats")
         formats_to_produce = (
@@ -888,13 +897,11 @@ def distill(
         all_configured = True
         if "s3" in flags_set and not config.is_s3_configured():
             all_configured = False
-            console.console.print(
-                "[yellow]⚠[/yellow]  S3 not configured, skipping S3 upload"
-            )
+            console.print_warning("evaporate", "S3 not configured, skipping S3 upload")
         if "gcp" in flags_set and not config.is_gcp_configured():
             all_configured = False
-            console.console.print(
-                "[yellow]⚠[/yellow]  GCP not configured, skipping GCP upload"
+            console.print_warning(
+                "evaporate", "GCP not configured, skipping GCP upload"
             )
 
         if all_configured:
@@ -915,14 +922,14 @@ def distill(
         storage_dest = flags_set[0]
         if storage_dest == "s3" and not config.is_s3_configured():
             fallback = config.get("storage.fallback", "local")
-            console.console.print(
-                f"[yellow]⚠[/yellow]  S3 not configured, falling back to: {fallback}"
+            console.print_warning(
+                "evaporate", f"S3 not configured, falling back to: {fallback}"
             )
             storage_dest = fallback if fallback != "error" else "local"
         elif storage_dest == "gcp" and not config.is_gcp_configured():
             fallback = config.get("storage.fallback", "local")
-            console.console.print(
-                f"[yellow]⚠[/yellow]  GCP not configured, falling back to: {fallback}"
+            console.print_warning(
+                "evaporate", f"GCP not configured, falling back to: {fallback}"
             )
             storage_dest = fallback if fallback != "error" else "local"
 
@@ -936,14 +943,14 @@ def distill(
         # Validate destination and check if configured
         if storage_dest == "s3" and not config.is_s3_configured():
             fallback = config.get("storage.fallback", "local")
-            console.console.print(
-                f"[yellow]⚠[/yellow]  S3 not configured, falling back to: {fallback}"
+            console.print_warning(
+                "evaporate", f"S3 not configured, falling back to: {fallback}"
             )
             storage_dest = fallback if fallback != "error" else "local"
         elif storage_dest == "gcp" and not config.is_gcp_configured():
             fallback = config.get("storage.fallback", "local")
-            console.console.print(
-                f"[yellow]⚠[/yellow]  GCP not configured, falling back to: {fallback}"
+            console.print_warning(
+                "evaporate", f"GCP not configured, falling back to: {fallback}"
             )
             storage_dest = fallback if fallback != "error" else "local"
 
@@ -959,7 +966,11 @@ def distill(
         console.print_phase_header("⇮ EVAPORATING")
         gcp_uploader = GCPUploader(config)
         if not gcp_uploader.is_configured():
-            console.err_console.print("⚠️  GCP not configured. Running setup wizard...")
+            console.print_warning(
+                "evaporate",
+                "GCP not configured. Running setup wizard...",
+                stderr=True,
+            )
             from app.core.setup_wizard import interactive_gcp_setup
 
             if interactive_gcp_setup(config):
@@ -974,7 +985,11 @@ def distill(
             console.print_phase_header("⇮ EVAPORATING")
         s3_uploader = S3Uploader(config)
         if not s3_uploader.is_configured():
-            console.err_console.print("⚠️  S3 not configured. Running setup wizard...")
+            console.print_warning(
+                "evaporate",
+                "S3 not configured. Running setup wizard...",
+                stderr=True,
+            )
             from app.core.setup_wizard import interactive_s3_setup
 
             if interactive_s3_setup(config):
@@ -1058,7 +1073,7 @@ def distill(
         translate_to_flag=translate_to_opt,
     )
     if resolved_prefs.translate_warning:
-        console.console.print(f"[yellow]![/yellow]  {resolved_prefs.translate_warning}")
+        console.print_warning("scry", resolved_prefs.translate_warning)
 
     info_fmt = resolve_info_file_format(config.get("download.info_file_format") or "md")
     local_ai_completed = False
@@ -1108,8 +1123,8 @@ def distill(
                 from app.cli.prompts import confirm as prompt_confirm
 
                 existing_display = ", ".join(str(p) for p in existing_paths)
-                console.console.print(
-                    f"[yellow]![/yellow]  Output already exists: {existing_display}"
+                console.print_warning(
+                    "vessel", f"Output already exists: {existing_display}"
                 )
                 interactive = (
                     hasattr(sys.stdin, "isatty")
@@ -1197,8 +1212,9 @@ def distill(
 
             if video_enabled:
                 if not local_probe.has_video:
-                    console.console.print(
-                        "[yellow]![/yellow]  No video stream found; skipping video and keeping audio seal."
+                    console.print_warning(
+                        "distill",
+                        "No video stream found; skipping video and keeping audio seal.",
                     )
                 else:
                     try:
@@ -1216,8 +1232,9 @@ def distill(
                         written_this_run.add(video_res.path.resolve())
                         video_seal_info = video_res.companion_label()
                         if video_res.lossy:
-                            console.console.print(
-                                f"[yellow]![/yellow]  Video normalized to H.264/AAC MP4 (lossy): {video_res.path}"
+                            console.print_warning(
+                                "distill",
+                                f"Video normalized to H.264/AAC MP4 (lossy): {video_res.path}",
                             )
                         else:
                             console.stage_ok(
@@ -1232,8 +1249,9 @@ def distill(
                         )
                         raise typer.Exit(code=130)
                     except LocalMediaError as vid_exc:
-                        console.console.print(
-                            f"[yellow]![/yellow]  Video seal failed (keeping audio seal): {vid_exc}"
+                        console.print_warning(
+                            "distill",
+                            f"Video seal failed (keeping audio seal): {vid_exc}",
                         )
 
         preserved_video_info = video_seal_info or (
@@ -1384,8 +1402,8 @@ def distill(
                 from app.cli.prompts import confirm as prompt_confirm
 
                 existing_display = ", ".join(str(p) for p in existing_paths)
-                console.console.print(
-                    f"[yellow]![/yellow]  Output already exists: {existing_display}"
+                console.print_warning(
+                    "vessel", f"Output already exists: {existing_display}"
                 )
                 interactive = (
                     hasattr(sys.stdin, "isatty")
@@ -1439,8 +1457,6 @@ def distill(
             seal_items.append((ext.lstrip(".") or fmt or "file", file_path))
             continue
 
-        with console.stage_status("vessel", f"preparing {filename}..."):
-            pass
         console.stage_ok("vessel", "ready")
 
         console.print_phase_header("⚗ DISTILLING")
@@ -1465,8 +1481,9 @@ def distill(
                 logger.warning(
                     f"Video download failed ({error_msg}), attempting audio-only fallback..."
                 )
-                console.console.print(
-                    "[yellow]⚠[/yellow]  Video download failed, attempting audio-only extraction..."
+                console.print_warning(
+                    "distill",
+                    "Video download failed, attempting audio-only extraction...",
                 )
                 # Try audio-only extraction
                 audio_fmt = config.get("media.audio.format", "flac")
@@ -1511,8 +1528,6 @@ def distill(
                 )
                 continue
 
-        with console.stage_status("attune", "locating output..."):
-            pass
         console.stage_ok("attune", "attunement complete")
         if not first_file_path and file_path:
             first_file_path = file_path
@@ -1630,8 +1645,6 @@ def distill(
         if this_display:
             seal_items.append((ext.lstrip(".") or fmt or "file", this_display))
 
-    with console.stage_status("purge", "purging residues..."):
-        pass
     console.stage_ok("purge", "chamber clear")
 
     # Seal: title (no ext) + items; FRACTURED box for failed saves

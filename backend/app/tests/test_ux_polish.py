@@ -186,3 +186,193 @@ def test_quiet_errors_include_traceback_in_debug(
     record = _capture_log_error("test_quiet_errors_include_traceback")
     assert record.exc_info is not None
     assert record.exc_info[0] is ValueError
+
+
+# --- Alchemical Pulse console & CI invariants --------------------------------
+
+
+def test_arcane_console_plain_and_no_color_emit_zero_ansi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    from rich.console import Console
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    ac = ArcaneConsole(plain=False, arcane_terms=True)
+    assert ac.plain is True
+    assert ac.animations is False
+
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    ac.console = Console(file=out_buf, force_terminal=False, no_color=True, width=100)
+    ac.err_console = Console(
+        file=err_buf, stderr=True, force_terminal=False, no_color=True, width=100
+    )
+
+    ac.print_banner()
+    ac.print_phase_header("⚗ DISTILLING")
+    ac.stage_ok("scribe", "accepted")
+    ac.print_warning("evaporate", "S3 not configured — falling back to local")
+    with ac.stage_status("scry", "transcribing...", ai=True):
+        pass
+    ac.print_seal(title_base="Demo", items=[("flac", "~/Movies/demo.flac")])
+    ac.print_fractured_box([("flac", "HTTP 403 Forbidden")])
+
+    combined = out_buf.getvalue() + err_buf.getvalue()
+    assert "\x1b[" not in combined
+    assert "~~ ⟦ ⚗ DISTILLING ⟧ ~~" in out_buf.getvalue()
+    assert "=== SEAL COMPLETE — Demo ===" in out_buf.getvalue()
+    assert "=== FRACTURED ===" in err_buf.getvalue()
+    assert "!" in out_buf.getvalue()
+
+
+def test_arcane_console_technical_stage_labels_do_not_wrap() -> None:
+    import io
+
+    from rich.console import Console
+
+    ac = ArcaneConsole(plain=False, arcane_terms=False)
+    buf = io.StringIO()
+    ac.console = Console(file=buf, force_terminal=True, width=100, color_system=None)
+    ac.stage_ok("scry", "source: youtube")
+    ac.stage_ok("profile", "title", duration="14:22")
+    ac.print_warning("evaporate", "fallback")
+
+    lines = buf.getvalue().strip().splitlines()
+    assert len(lines) == 3
+    assert "detect source" in lines[0]
+    assert "extract metadata" in lines[1]
+    assert "!" in lines[2]
+
+
+def test_arcane_console_pulse_borders_and_wave_header() -> None:
+    import io
+
+    from rich.console import Console
+
+    ac = ArcaneConsole(plain=False, arcane_terms=True)
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    ac.console = Console(
+        file=out_buf, force_terminal=True, width=90, color_system="truecolor"
+    )
+    ac.err_console = Console(
+        file=err_buf,
+        stderr=True,
+        force_terminal=True,
+        width=90,
+        color_system="truecolor",
+    )
+
+    ac.print_phase_header("⚗ DISTILLING")
+    ac.print_seal(title_base="Demo", items=[("flac", "demo.flac")])
+    ac.print_fractured_box([("flac", "HTTP 403")])
+
+    out_text = out_buf.getvalue()
+    err_text = err_buf.getvalue()
+    assert "╔" in out_text and "╚" in out_text
+    assert "~∿" in out_text
+    assert "┏" in err_text and "┗" in err_text
+    assert "⟬⌿⟭" in err_text
+
+
+def test_stage_status_degrades_to_static_when_animations_disabled() -> None:
+    import io
+
+    from rich.console import Console
+
+    ac = ArcaneConsole(plain=False, arcane_terms=True, animations=False)
+    buf = io.StringIO()
+    ac.console = Console(
+        file=buf, force_terminal=True, width=90, color_system="truecolor"
+    )
+    assert ac._use_motion() is False
+    with ac.stage_status("scry", "transcribing...", ai=True):
+        pass
+    assert "transcribing..." in buf.getvalue()
+    assert "\x1b[" not in buf.getvalue()
+
+
+def test_stage_status_ai_uses_magenta_diamond_cadence_on_tty() -> None:
+    import io
+
+    from rich.console import Console
+    from rich.live import Live
+
+    ac = ArcaneConsole(plain=False, arcane_terms=True, animations=True)
+    buf = io.StringIO()
+    err_buf = io.StringIO()
+    ac.console = Console(
+        file=buf, force_terminal=True, width=90, color_system="truecolor"
+    )
+    ac.err_console = Console(
+        file=err_buf,
+        stderr=True,
+        force_terminal=True,
+        width=90,
+        color_system="truecolor",
+    )
+    assert ac._use_motion() is True
+    cm = ac.stage_status("scry", "transcribing...", ai=True)
+    assert isinstance(cm, Live)
+    rendered = cm.renderable.__rich__()
+    assert any(g in rendered.plain for g in ArcaneConsole.AI_CADENCE)
+    assert "transcribing..." in rendered.plain
+
+    ac.print_warning("evaporate", "fallback notice", stderr=True)
+    assert "fallback notice" in err_buf.getvalue()
+    assert "!" in err_buf.getvalue()
+    assert buf.getvalue() == ""
+
+
+def test_root_help_exposes_grouped_alchemical_pulse_panels() -> None:
+    import re
+
+    from typer.testing import CliRunner
+
+    from app.cli.app import app
+
+    result = CliRunner().invoke(app, ["--help"])
+    assert result.exit_code == 0
+    plain_help = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    for heading in (
+        "Media & Output",
+        "Local AI",
+        "Storage & Config",
+        "Display & Diagnostics",
+        "Commands",
+    ):
+        assert heading in plain_help
+
+
+def test_cp1252_stdio_reconfigure_keeps_ritual_glyphs_printable() -> None:
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    backend_root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "cp1252"
+    env["NO_COLOR"] = "1"
+    env["PYTHONPATH"] = str(backend_root)
+    script = (
+        "from app.entrypoint import _configure_stdio; "
+        "from app.cli.output import ArcaneConsole; "
+        "_configure_stdio(); "
+        "c = ArcaneConsole(plain=True); "
+        "c.print_phase_header('⚗ DISTILLING'); "
+        "c.stage_ok('vessel', 'ready'); "
+        "c.print_seal(title_base='Demo', items=[('flac', 'demo.flac')])"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        check=False,
+        capture_output=True,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    decoded = result.stdout.decode("utf-8", errors="replace")
+    assert "DISTILLING" in decoded
+    assert "SEAL COMPLETE" in decoded

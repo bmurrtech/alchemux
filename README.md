@@ -19,9 +19,9 @@
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?logo=buymeacoffee&logoColor=black)](https://www.buymeacoffee.com/bmurrtech)
 
 <p align="center">
-  <img src="https://i.imgur.com/coG2REg.png" width="700" alt="Alchemux CLI transmuting media">
+  <img src="docs/assets/alchemux-hero.png" width="700" alt="Alchemux CLI transmuting media">
   <br><br>
-  <img src="https://i.imgur.com/iDFjVCw.png" width="700" alt="Alchemux usage example">
+  <img src="docs/assets/alchemux-usage.png" width="700" alt="Alchemux CLI usage, options, and commands">
 </p>
 
 </div>
@@ -35,6 +35,20 @@
 >
 > Use those instructions to check or install Alchemux, run non-interactive amx commands, and map my requests to the right flags. Prefer defaults for setup.
 > ```
+
+## Features
+
+- 🎵 **Download & Convert Media**: Extract audio or video from YouTube, Facebook, podcasts, and other [yt-dlp supported sources](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
+- 🧠 **Local AI Transcription**: On-device transcription, speaker diarization, and optional summarization. No cloud speech API required
+- 💬 **Generate Captions**: Automatic SRT and VTT files with timed segment captions for video subtitles
+- 🧙‍♂️ **Interactive Simplicity for Humans**: Run the CLI and follow prompts. Configure formats, cloud storage, and presets in the terminal.
+- ✨ **Arcane Interface**: Optional stylized output (or change to technical terms).
+- 🤖 **CLI Built for AI Agents**: CLI guidance for agents like [OpenClaw](https://openclaw.ai), [Hermes](https://github.com/NousResearch/hermes-agent), [Agent Zero](https://github.com/agent0ai/agent-zero), and Claude Code Skills. See [backend/AGENTS.md](backend/AGENTS.md)
+- 📋 **Batch Processing**: Process many URLs from a YouTube playlist, TXT/CSV files, or pasted lists of URLs with automatic rate-limit mitigation. See [commands.md](docs/commands.md) for batch mode details
+- 🏷️ **Metadata Embedding**: Automatically embeds source URLs and metadata into media files
+- ☁️ **Cloud Storage**: Upload media to **S3** and **GCP buckets** after interactive setup ([commands.md](docs/commands.md))
+- 🎚️ **Multiple Formats**: Audio (MP3, AAC, FLAC, Opus, WAV, etc.) and video (MP4, MKV, WebM, etc.)
+- 🎧 **Local media and FLAC**: Convert existing audio or video to AI-optimized 16 kHz mono `.flac`, plus other formats. The original file is left unchanged
 
 ## About
 
@@ -53,20 +67,6 @@ Alchemux is a **terminal-first** AI-agent-friendly CLI media conversion tool bui
 - **Privacy and local compute**: Media, transcripts, captions, and summaries stay on disk. Optional S3 or GCP upload happens if you configure it.
 - **One tool for humans and agents**: Interactive, inutitive wizard for everyday use; non-TTY CLI and instruction for AI.
 - **Captions and archive-ready audio**: Successful transcription writes SRT and VTT. Default audio output is 16 kHz mono FLAC, which local STT expects.
-
-## Features
-
-- 🎵 **Download & Convert Media**: Extract audio or video from YouTube, Facebook, podcasts, and other [yt-dlp supported sources](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
-- 🧠 **Local AI Transcription**: On-device transcription, speaker diarization, and optional summarization. No cloud speech API required
-- 💬 **Generate Captions**: Automatic SRT and VTT files with timed segment captions for video subtitles
-- 🧙‍♂️ **Interactive Simplicity for Humans**: Run the CLI and follow prompts. Configure formats, cloud storage, and presets in the terminal.
-- ✨ **Arcane Interface**: Optional stylized output (or change to technical terms).
-- 🤖 **CLI Built for AI Agents**: CLI guidance for agents like [OpenClaw](https://openclaw.ai), [Hermes](https://github.com/NousResearch/hermes-agent), [Agent Zero](https://github.com/agent0ai/agent-zero), and Claude Code Skills. See [backend/AGENTS.md](backend/AGENTS.md)
-- 📋 **Batch Processing**: Process many URLs from a YouTube playlist, TXT/CSV files, or pasted lists of URLs with automatic rate-limit mitigation. See [commands.md](docs/commands.md) for batch mode details
-- 🏷️ **Metadata Embedding**: Automatically embeds source URLs and metadata into media files
-- ☁️ **Cloud Storage**: Upload media to **S3** and **GCP buckets** after interactive setup ([commands.md](docs/commands.md))
-- 🎚️ **Multiple Formats**: Audio (MP3, AAC, FLAC, Opus, WAV, etc.) and video (MP4, MKV, WebM, etc.)
-- 🎧 **Local media and FLAC**: Convert existing audio or video to AI-optimized 16 kHz mono `.flac`, plus other formats. The original file is left unchanged
 
 ## Commands
 

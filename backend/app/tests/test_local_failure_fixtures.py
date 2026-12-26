@@ -243,6 +243,15 @@ def test_unhandled_exception_prints_internal_code_and_cta(
 def test_sigint_exits_130_without_debug_bundle(tmp_path: Path) -> None:
     env = _base_env(tmp_path)
     server, url = _serve(_HangHandler)
+    popen_kwargs: dict = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+        "env": env,
+        "cwd": str(REPO_ROOT),
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -253,15 +262,11 @@ def test_sigint_exits_130_without_debug_bundle(tmp_path: Path) -> None:
             str(tmp_path / "out"),
             url,
         ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-        cwd=str(REPO_ROOT),
+        **popen_kwargs,
     )
     try:
         time.sleep(1.5)
-        proc.send_signal(signal.SIGINT)
+        proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
         stdout, stderr = proc.communicate(timeout=15)
     finally:
         if proc.poll() is None:

@@ -37,6 +37,21 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from app.core.config_manager import ConfigManager, EphemeralConfig  # noqa: E402
+
+
+def _write_llama_stub(path: Path, help_text: str) -> Path:
+    """Write a PATH/override llama-cli stub that Windows can launch."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        if path.suffix.lower() not in {".bat", ".cmd", ".exe"}:
+            path = path.with_name(path.name + ".bat")
+        path.write_text(f"@echo off\r\necho {help_text}\r\n", encoding="utf-8")
+        return path
+    path.write_text(f"#!/bin/sh\necho '{help_text}'\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
 from app.utils.info_file import write_companion_info_file  # noqa: E402
 
 
@@ -245,6 +260,8 @@ def test_language_and_translate_to_validation_and_0_6b_preflight() -> None:
 
 
 def test_root_help_and_normalize_include_new_local_ai_flags() -> None:
+    import re
+
     from typer.testing import CliRunner
 
     from app.cli.app import app
@@ -252,6 +269,7 @@ def test_root_help_and_normalize_include_new_local_ai_flags() -> None:
 
     result = CliRunner().invoke(app, ["--help"])
     assert result.exit_code == 0
+    plain_stdout = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
     for flag in (
         "--transcribe",
         "--no-transcribe",
@@ -259,7 +277,7 @@ def test_root_help_and_normalize_include_new_local_ai_flags() -> None:
         "--language",
         "--translate-to",
     ):
-        assert flag in result.stdout
+        assert flag in plain_stdout
 
     url = "https://youtu.be/PlN86TvzGy4"
     assert normalize_argv(
@@ -576,10 +594,7 @@ def test_llama_cli_path_prerequisite_compatibility_and_legacy_dir(
     # Incompatible llama-cli (missing --reasoning) on PATH is reported incompatible.
     bad_dir = tmp_path / "bad_bin"
     bad_dir.mkdir()
-    bad_cli = bad_dir / "llama-cli"
-    bad_cli.write_text("#!/bin/sh\necho '--jinja only'\n", encoding="utf-8")
-    if os.name != "nt":
-        bad_cli.chmod(0o755)
+    _write_llama_stub(bad_dir / "llama-cli", "--jinja only")
     monkeypatch.setenv("PATH", str(bad_dir))
     st_bad = describe_runtime_status(rt_root, "llama")
     assert st_bad.source == "incompatible" and not st_bad.compatible
@@ -588,21 +603,14 @@ def test_llama_cli_path_prerequisite_compatibility_and_legacy_dir(
 
     # Compatible llama-cli on PATH passes.
     good_dir = tmp_path / "good_bin"
-    good_dir.mkdir()
-    good_cli = good_dir / "llama-cli"
-    good_cli.write_text("#!/bin/sh\necho '--jinja --reasoning'\n", encoding="utf-8")
-    if os.name != "nt":
-        good_cli.chmod(0o755)
+    good_cli = _write_llama_stub(good_dir / "llama-cli", "--jinja --reasoning")
     monkeypatch.setenv("PATH", str(good_dir))
     st_ok = describe_runtime_status(rt_root, "llama")
     assert st_ok.source == "path" and st_ok.compatible and st_ok.binary == good_cli
     assert find_runtime_binary(rt_root, "llama") == good_cli
 
     # Explicit ALCHEMUX_LLAMA_BIN override takes priority.
-    ovr_cli = tmp_path / "custom-llama"
-    ovr_cli.write_text("#!/bin/sh\necho '--jinja --reasoning'\n", encoding="utf-8")
-    if os.name != "nt":
-        ovr_cli.chmod(0o755)
+    ovr_cli = _write_llama_stub(tmp_path / "custom-llama", "--jinja --reasoning")
     monkeypatch.setenv("ALCHEMUX_LLAMA_BIN", str(ovr_cli))
     st_ovr = describe_runtime_status(rt_root, "llama")
     assert (

@@ -12,7 +12,7 @@ dev_mode = false
 # Default UX preferences (flags can override for a single run)
 auto_open = true
 plain = false          # if true, disables colors/animations by default
-animations = true      # optional future key
+animations = true      # if false, disables live spinners/progress bars
 colors = true          # optional future key
 
 [logging]

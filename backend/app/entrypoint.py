@@ -143,9 +143,23 @@ def _is_debug_mode(argv: list[str]) -> bool:
         return False
 
 
+def _configure_stdio() -> None:
+    """Keep ritual glyphs printable when the host console is not UTF-8."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if not callable(reconfigure):
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main() -> None:
     """Entry point for alchemux/amx console scripts."""
     from app.cli.argv_normalize import normalize_argv
+
+    _configure_stdio()
 
     original_argv = list(sys.argv)
     sys.argv = normalize_argv(sys.argv)

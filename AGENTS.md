@@ -11,7 +11,7 @@ Alchemux is a terminal-first media CLI (Python 3.12+) wrapping yt-dlp and system
 - `backend/app/` — CLI, distill/seal pipeline, cloud, config
 - `backend/app/tests/` — pytest suite
 - `scripts/` — dev-only maintenance helpers (`generate_audiocpp_manifest.py` for pinned `audio.cpp` release manifests; `tiered_dep_upgrade.py` for cascading 3-pass `uv.lock` upgrades; `changelog_release_notes.py` to wrap editorial GitHub Release notes)
-- `docs/` — install, commands, configs, known issues, debug reporting, editorial release notes under `docs/releases/`
+- `docs/` — install, commands, configs, design standards, legend, known issues, debug reporting, README screenshots under `docs/assets/`, editorial release notes under `docs/releases/`
 - `docs/adr/` — architecture decision records (catalog stub in `docs/adr/index.md`)
 - `knowledge/` — OKF index; glossary lives in CONTEXT.md
 - `.scratch/` — local untracked agent dumps only (`visuals/`, `adr-optics/`; gitignored)
@@ -90,6 +90,8 @@ When cutting a version (authorized `version` + channel; tag `v<version>`):
 - [README.md](README.md)
 - [CHANGELOG.md](CHANGELOG.md)
 - [docs/commands.md](docs/commands.md)
+- [docs/design-standards.md](docs/design-standards.md) — read when adding a CLI command/stage, changing progress/spinner/warning/seal/fracture output, or updating `--help` panels or README screenshots
+- [docs/legend.md](docs/legend.md)
 - [docs/debug.md](docs/debug.md)
 - [docs/known-issues.md](docs/known-issues.md)
 - [knowledge/index.md](knowledge/index.md)

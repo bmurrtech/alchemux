@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-12-26
+
+Patch: Alchemical Pulse CLI refresh, agent design standards, grouped `--help` panels, trackable README screenshots, and cross-platform CI fixes (Windows, macOS, Ubuntu).
+
+### Added
+
+- Agent-focused visual design standards in [docs/design-standards.md](docs/design-standards.md) documenting Variant 2 (**Alchemical Pulse**), status glyphs, panel borders, motion/static fallbacks, and cross-platform CI invariants (`NO_COLOR`, UTF-8 stdio, ANSI-stripped help assertions)
+- Trackable README hero and CLI usage screenshots under `docs/assets/` (`alchemux-hero.png` and `alchemux-usage.png`)
+- `ArcaneConsole.print_warning()` helper and `AI_CADENCE` / `animations` option honoring `[ui].animations` and `[ui].plain`
+
+### Changed
+
+- Applied **Alchemical Pulse** styling in `ArcaneConsole`: responsive `~∿` wave `Rule` phase headers (`gold3`), `magenta` local-AI spinner accent (`stage_status(..., ai=True)`), `cyan`→`green` determinate bar with `gold3` pulse, `box.DOUBLE` Seal panels, `box.HEAVY` `FRACTURED` panels, unified `!` warning glyph, and unwrapped stage-label column widths (`10` arcane / `16` technical)
+- Grouped root `alchemux --help` options into `Media & Output`, `Local AI`, `Storage & Config`, and `Display & Diagnostics` panels with a concise `Examples:` epilog
+- Removed zero-duration flicker spinners on instant `vessel`, `attune`, and `purge` steps in `distill`
+- Updated `README.md` to reference local `docs/assets/alchemux-hero.png` (without error/fracture noise) and `docs/assets/alchemux-usage.png` instead of external Imgur URLs, and moved `Features` above `About`
+- Added cross-reference from `docs/legend.md` to `docs/design-standards.md`
+
+### Fixed
+
+- Reconfigured `stdout`/`stderr` to UTF-8 (`errors="replace"`) in `app.entrypoint:main()` so Windows `cp1252` consoles no longer raise `UnicodeEncodeError` on ritual glyphs
+- Stopped `ArcaneConsole` and `alchemux debug` from forcing ANSI escape codes on non-TTY stdout, `--plain`, or `NO_COLOR=1`
+- Stripped ANSI escape codes before flag substring assertions in `test_root_help_and_normalize_include_new_local_ai_flags`
+- Make local-media and Windows CLI test fixtures independent of optional FFmpeg Vorbis and POSIX-only path, stub, and signal assumptions
+
 ## [0.2.1] — 2026-12-26
 
 Patch: first publishable cut of the unpublished 0.2.0 feature set, plus hygiene fixes and a split between prek CI and the uv release gate.
@@ -245,7 +270,8 @@ UX polish release: quieter failures by default, guided FFmpeg checks in setup, O
 - Optional S3 / GCP upload, config doctor, video download support
 - Agent-oriented docs (`backend/AGENTS.md`) and contributor guide
 
-[Unreleased]: https://github.com/bmurrtech/alchemux/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/bmurrtech/alchemux/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/bmurrtech/alchemux/compare/v0.2.0...v0.2.2
 [0.2.1]: https://github.com/bmurrtech/alchemux/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/bmurrtech/alchemux/compare/v0.1.7...v0.2.0
 [0.1.8]: https://github.com/bmurrtech/alchemux/compare/v0.1.7...v0.1.8

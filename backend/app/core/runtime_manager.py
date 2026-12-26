@@ -323,8 +323,11 @@ def check_llama_cli_compatibility(
 ) -> tuple[bool, str]:
     """Probe ``llama-cli --help`` for flags required by Alchemux summarization."""
     try:
+        help_cmd = [str(binary), "--help"]
+        if os.name == "nt" and binary.suffix.lower() in {".bat", ".cmd"}:
+            help_cmd = ["cmd.exe", "/c", str(binary), "--help"]
         result = subprocess.run(
-            [str(binary), "--help"],
+            help_cmd,
             check=False,
             capture_output=True,
             text=True,

@@ -344,7 +344,7 @@ def test_cli_local_video_remux_and_normalize_and_leading_dash_path(
     comp_fit = next(out_dir.rglob("clip-fit.info.md")).read_text(encoding="utf-8")
     assert "remux, lossy=no" in comp_fit
 
-    # 2. VP8/Vorbis WebM -> normalize to H.264/AAC MP4 (lossy=yes)
+    # 2. VP8/Opus WebM -> normalize to H.264/AAC MP4 (lossy=yes)
     webm_norm = tmp_path / "clip-norm.webm"
     subprocess.run(
         [
@@ -361,7 +361,7 @@ def test_cli_local_video_remux_and_normalize_and_leading_dash_path(
             "-c:v",
             "libvpx",
             "-c:a",
-            "libvorbis",
+            "libopus",
             str(webm_norm),
         ],
         check=True,

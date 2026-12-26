@@ -11,11 +11,13 @@ import sys
 import typer
 from rich.console import Console
 
+from app.cli.output import is_no_color_env
 from app.core.debug_bundle import AI_POINTER, BundleEmitError, write_debug_artifacts
 
 
 def _console(plain: bool) -> Console:
-    return Console(no_color=plain, force_terminal=not plain)
+    force_term = False if plain else None
+    return Console(no_color=plain, force_terminal=force_term)
 
 
 def _gh_authenticated() -> bool:
@@ -43,6 +45,7 @@ def debug_command(
 
     Distinct from the --debug one-run traceback override.
     """
+    plain = plain or is_no_color_env()
     out = _console(plain)
     try:
         bundle_path, issue_path, url = write_debug_artifacts()
