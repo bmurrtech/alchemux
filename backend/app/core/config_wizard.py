@@ -22,11 +22,11 @@ console = Console()
 
 
 def get_os_example_paths() -> List[str]:
-    """Get OS-specific example paths for path configuration. Uses tilde form only (no PII)."""
+    """Get OS-specific example paths for interactive path configuration."""
     default = str(get_default_output_dir())
     if sys.platform == "win32":
-        return [default, "~\\Downloads\\Alchemux", "~\\Documents\\Downloads"]
-    return [default, "~/Downloads/Alchemux", "~/Documents"]
+        return [default, "~\\Downloads", "~\\Documents\\Downloads"]
+    return [default, "~/Downloads", "~/Documents"]
 
 
 def validate_path(path: str) -> Tuple[bool, Optional[str]]:
@@ -35,8 +35,10 @@ def validate_path(path: str) -> Tuple[bool, Optional[str]]:
 
 
 def configure_product_settings(config: ConfigManager) -> None:
-    """Configure terminology settings (arcane_terms)."""
-    console.print("\n[bold cyan]Terminology Setting[/bold cyan]")
+    """Configure product settings (arcane_terms, dev_mode)."""
+    from app.core.toml_config import read_toml, write_toml
+
+    console.print("\n[bold cyan]Product & Dev Settings[/bold cyan]")
 
     current = config.get("product.arcane_terms", "true")
     current_bool = (
@@ -53,6 +55,23 @@ def configure_product_settings(config: ConfigManager) -> None:
         if new_value is not None:
             config.set("product.arcane_terms", "true" if new_value else "false")
             console.print(f"[green]✓[/green] Set arcane_terms = {new_value}")
+
+    current_dev = config.get_bool("product.dev_mode", default=False)
+    console.print(f"\nCurrent: dev_mode = {current_dev}")
+    console.print(
+        "  [dim]When enabled, doctor lists unused model-store files without purging them[/dim]"
+    )
+
+    if confirm("\nChange dev_mode?", default=False) is True:
+        new_dev = confirm("Enable dev mode?", default=current_dev)
+        if new_dev is not None:
+            tom = read_toml(config.toml_path) if config.toml_path.exists() else {}
+            if "product" not in tom or not isinstance(tom.get("product"), dict):
+                tom["product"] = {}
+            tom["product"]["dev_mode"] = bool(new_dev)
+            write_toml(config.toml_path, tom)
+            config._toml_cache = None
+            console.print(f"[green]✓[/green] Set dev_mode = {bool(new_dev)}")
 
 
 def configure_ui_settings(config: ConfigManager) -> None:
@@ -191,6 +210,11 @@ def configure_audio_settings(config: ConfigManager) -> None:
         "quality": ("Audio quality", "str", None),
         "sample_rate": ("Sample rate (Hz, 0 = source/default)", "int", None),
         "channels": ("Number of channels (0 = source/default)", "int", None),
+        "preferred_language": (
+            "Preferred audio track language for multi-track local files (ISO code)",
+            "str",
+            None,
+        ),
     }
 
     for key, (description, value_type, choices) in settings.items():
@@ -201,7 +225,11 @@ def configure_audio_settings(config: ConfigManager) -> None:
             else (
                 "192k"
                 if key == "quality"
-                else ("16000" if key == "sample_rate" else "1")
+                else (
+                    "16000"
+                    if key == "sample_rate"
+                    else ("eng" if key == "preferred_language" else "1")
+                )
             ),
         )
         console.print(f"\n  {key}: {current} - {description}")
@@ -390,6 +418,287 @@ def configure_download_settings(config: ConfigManager) -> None:
     tom["download"].setdefault("ytdlp_sidecars", False)
     write_toml(config.toml_path, tom)
     config._toml_cache = None
+
+
+def configure_local_ai_settings(config: ConfigManager) -> None:
+    """Configure local STT, diarization, summary, language, hardware, and model store."""
+    from app.core.hardware import (
+        format_hardware_line,
+        pick_tier,
+        probe_hardware_preinstall,
+    )
+    from app.core.local_ai_config import (
+        DEFAULT_DIARIZER_MODEL,
+        DEFAULT_HARDWARE,
+        DEFAULT_LANGUAGE,
+        DEFAULT_SPEAKER_MODE,
+        DEFAULT_STT_MODEL,
+        DEFAULT_SUMMARY_MODEL,
+        HARDWARE_MODES,
+        SPEAKER_MODES,
+        STT_MODELS,
+        default_models_dir,
+        default_runtimes_dir,
+        format_byte_size,
+        normalize_summary_max_tokens,
+        read_save_speaker_timeline,
+        resolved_model_store,
+    )
+    from app.core.model_registry import (
+        MODELS,
+        get_model,
+        is_30b_stt_model,
+        model_total_bytes,
+        normalize_model_id,
+    )
+    from app.core.setup_wizard import _download_selected_local_ai_assets
+    from app.core.toml_config import read_toml, write_toml
+
+    console.print("\n[bold cyan]Local AI Settings[/bold cyan]")
+    current_hw_pref = (
+        (config.get("local_ai.hardware") or DEFAULT_HARDWARE).strip().lower()
+    )
+    hw = probe_hardware_preinstall(current_hw_pref)
+    console.print(f"  [dim]{format_hardware_line(hw)}[/dim]")
+
+    auto_stt = config.get_bool("local_ai.auto_transcribe", default=False)
+    auto_sum = config.get_bool("local_ai.auto_summarize", default=False)
+    diarize = config.get_bool("local_ai.diarize", default=True)
+    speaker_mode = (
+        (config.get("local_ai.speaker_mode") or DEFAULT_SPEAKER_MODE).strip().lower()
+    )
+    save_timeline = read_save_speaker_timeline(config)
+    caption_prefix = config.get_bool("local_ai.caption_speaker_prefix", default=False)
+    translate_to = (config.get("local_ai.translate_to") or "").strip().lower()
+    current_stt = normalize_model_id(
+        config.get("local_ai.stt_model") or DEFAULT_STT_MODEL
+    )
+    current_sum = normalize_model_id(
+        config.get("local_ai.summary_model") or DEFAULT_SUMMARY_MODEL
+    )
+    current_max_tokens = normalize_summary_max_tokens(
+        config.get("local_ai.summary_max_tokens")
+    )
+    current_lang = (config.get("local_ai.language") or DEFAULT_LANGUAGE).strip().lower()
+
+    console.print(f"  auto_transcribe: {auto_stt}")
+    console.print(f"  auto_summarize: {auto_sum}")
+    console.print(f"  diarize: {diarize}")
+    console.print(f"  speaker_mode: {speaker_mode}")
+    console.print(f"  save_speaker_timeline: {save_timeline}")
+    console.print(f"  caption_speaker_prefix: {caption_prefix}")
+    console.print(f"  hardware: {current_hw_pref}")
+    console.print(f"  stt_model: {current_stt}")
+    console.print(f"  summary_model: {current_sum}")
+    console.print(f"  summary_max_tokens: {current_max_tokens}")
+    console.print(f"  language: {current_lang}")
+    console.print(f"  translate_to: {translate_to or '(off)'}")
+    console.print(f"  model_store: {resolved_model_store(config)}")
+    console.print(f"  runtime_store: {default_runtimes_dir()}")
+
+    tom = read_toml(config.toml_path) if config.toml_path.exists() else {}
+    if "local_ai" not in tom or not isinstance(tom.get("local_ai"), dict):
+        tom["local_ai"] = {}
+
+    if confirm("  Change automatic transcription?", default=False) is True:
+        ans = confirm("  Enable automatic transcription?", default=auto_stt)
+        if ans is not None:
+            tom["local_ai"]["auto_transcribe"] = bool(ans)
+    if confirm("  Change automatic summarization?", default=False) is True:
+        ans = confirm("  Enable automatic summarization?", default=auto_sum)
+        if ans is not None:
+            tom["local_ai"]["auto_summarize"] = bool(ans)
+    if not tom["local_ai"].get("auto_transcribe", auto_stt):
+        tom["local_ai"]["auto_summarize"] = False
+
+    if confirm("  Change diarization?", default=False) is True:
+        ans = confirm("  Enable diarization (Speaker 1 / Speaker 2)?", default=diarize)
+        if ans is not None:
+            tom["local_ai"]["diarize"] = bool(ans)
+
+    if confirm("  Change speaker mode?", default=False) is True:
+        choice = select(
+            "  Speaker mode",
+            choices=[(m, m) for m in SPEAKER_MODES],
+            default=speaker_mode
+            if speaker_mode in SPEAKER_MODES
+            else DEFAULT_SPEAKER_MODE,
+        )
+        if choice:
+            tom["local_ai"]["speaker_mode"] = choice
+
+    if confirm("  Change speaker timeline sidecar persistence?", default=False) is True:
+        ans = confirm(
+            "  Save <stem>.speaker-timeline.json beside sealed media?",
+            default=save_timeline,
+        )
+        if ans is not None:
+            tom["local_ai"]["save_speaker_timeline"] = bool(ans)
+
+    if confirm("  Change caption speaker prefix?", default=False) is True:
+        ans = confirm(
+            "  Prefix caption cues with 'Speaker N:' on multi-speaker runs?",
+            default=caption_prefix,
+        )
+        if ans is not None:
+            tom["local_ai"]["caption_speaker_prefix"] = bool(ans)
+
+    if confirm("  Change hardware mode?", default=False) is True:
+        choice = select(
+            "  Hardware mode",
+            choices=[
+                ("auto", "auto (detect CUDA / Metal / CPU)"),
+                ("cpu", "cpu (force CPU)"),
+            ],
+            default=current_hw_pref
+            if current_hw_pref in HARDWARE_MODES
+            else DEFAULT_HARDWARE,
+        )
+        if choice:
+            tom["local_ai"]["hardware"] = choice
+
+    if confirm("  Change STT model?", default=False) is True:
+        choice = select(
+            "  STT model",
+            choices=[(m, MODELS[m]["label"]) for m in STT_MODELS],
+            default=current_stt if current_stt in STT_MODELS else DEFAULT_STT_MODEL,
+        )
+        if choice:
+            tom["local_ai"]["stt_model"] = choice
+    if confirm("  Change summary max tokens?", default=False) is True:
+        choice = select(
+            "  Summary max tokens",
+            choices=[
+                ("2048", "2048 (short / low RAM)"),
+                ("4096", "4096 (default / balanced)"),
+                ("6144", "6144 (long / chaptered)"),
+            ],
+            default=str(current_max_tokens),
+        )
+        if choice:
+            tom["local_ai"]["summary_max_tokens"] = normalize_summary_max_tokens(choice)
+    if confirm("  Change source language?", default=False) is True:
+        pin_en = confirm(
+            "  Pin English as source language? (No = Auto-detect)",
+            default=(current_lang == "en"),
+        )
+        if pin_en is not None:
+            tom["local_ai"]["language"] = "en" if pin_en is True else "auto"
+    if confirm("  Change default translation target?", default=False) is True:
+        choice = select(
+            "  Translate to (30B model only)",
+            choices=[("", "off (keep spoken language)"), ("en", "English (en)")],
+            default=translate_to if translate_to in ("", "en") else "",
+        )
+        if choice is not None:
+            tom["local_ai"]["translate_to"] = choice
+    if confirm("  Change custom model store path?", default=False) is True:
+        custom = text(
+            message="  Model store path (blank = Alchemux app data models dir)",
+            default=config.get("local_ai.model_store") or "",
+        )
+        if custom is not None:
+            tom["local_ai"]["model_store"] = custom.strip()
+    if confirm("  Clear Alchemux model/runtime store?", default=False) is True:
+        import shutil
+
+        models_dir = default_models_dir()
+        runtimes_dir = default_runtimes_dir()
+        shutil.rmtree(models_dir, ignore_errors=True)
+        shutil.rmtree(runtimes_dir, ignore_errors=True)
+        console.print(
+            f"  [green]✓[/green] Cleared Alchemux models ({models_dir}) and runtimes ({runtimes_dir})"
+        )
+        custom = (config.get("local_ai.model_store") or "").strip()
+        if custom:
+            console.print("  [dim]Custom model store left in place.[/dim]")
+
+    tom["local_ai"].setdefault("auto_transcribe", auto_stt)
+    tom["local_ai"].setdefault("auto_summarize", auto_sum)
+    if not tom["local_ai"]["auto_transcribe"]:
+        tom["local_ai"]["auto_summarize"] = False
+    tom["local_ai"].setdefault("diarize", diarize)
+    tom["local_ai"].setdefault("speaker_mode", speaker_mode)
+    tom["local_ai"].setdefault("save_speaker_timeline", save_timeline)
+    tom["local_ai"].setdefault("caption_speaker_prefix", caption_prefix)
+    tom["local_ai"].setdefault("hardware", current_hw_pref)
+    tom["local_ai"]["stt_model"] = normalize_model_id(
+        str(tom["local_ai"].get("stt_model") or current_stt or DEFAULT_STT_MODEL)
+    )
+    tom["local_ai"]["summary_model"] = normalize_model_id(
+        str(
+            tom["local_ai"].get("summary_model") or current_sum or DEFAULT_SUMMARY_MODEL
+        )
+    )
+    tom["local_ai"].setdefault("summary_max_tokens", current_max_tokens)
+    tom["local_ai"]["summary_max_tokens"] = normalize_summary_max_tokens(
+        tom["local_ai"].get("summary_max_tokens")
+    )
+    tom["local_ai"].setdefault("language", current_lang or DEFAULT_LANGUAGE)
+    tom["local_ai"].setdefault("translate_to", translate_to)
+    tom["local_ai"].setdefault("model_store", "")
+    write_toml(config.toml_path, tom)
+    config._toml_cache = None
+
+    if tom["local_ai"]["auto_transcribe"]:
+        stt_id = normalize_model_id(str(tom["local_ai"]["stt_model"]))
+        eff_hw_pref = str(tom["local_ai"].get("hardware") or DEFAULT_HARDWARE)
+        if is_30b_stt_model(stt_id) and eff_hw_pref != "cpu":
+            eff_hw = probe_hardware_preinstall(eff_hw_pref)
+            spec_30b = get_model(stt_id)
+            tier = pick_tier(
+                eff_hw,
+                decoder_bytes=int(spec_30b.get("size") or 0),
+                encoder_bytes=sum(
+                    int(sc.get("size") or 0) for sc in spec_30b.get("sidecars") or []
+                ),
+            )
+            if tier == "C_small_pair":
+                console.print(
+                    "  [yellow]![/yellow]  30B model does not fit detected hardware "
+                    "(never auto-degrades to CPU). Switch to `nemotron-3.5-asr-0.6b` "
+                    'or set `local_ai.hardware = "cpu"`.'
+                )
+        sum_id = (
+            normalize_model_id(str(tom["local_ai"]["summary_model"]))
+            if tom["local_ai"]["auto_summarize"]
+            else ""
+        )
+        want_diar = bool(tom["local_ai"].get("diarize", True))
+        console.print(
+            f"\n  Selected STT model: {stt_id} ({format_byte_size(model_total_bytes(stt_id))})"
+        )
+        if want_diar and not is_30b_stt_model(stt_id):
+            console.print(
+                f"  Selected diarizer: {DEFAULT_DIARIZER_MODEL} "
+                f"({format_byte_size(model_total_bytes(DEFAULT_DIARIZER_MODEL))})"
+            )
+        if sum_id:
+            from app.core.local_ai_config import default_local_ai_root_dir
+            from app.core.runtime_manager import describe_runtime_status
+
+            console.print(
+                f"  Selected summary model: {sum_id} ({format_byte_size(model_total_bytes(sum_id))})"
+            )
+            llama_st = describe_runtime_status(default_local_ai_root_dir(), "llama")
+            if llama_st.binary is None or not llama_st.compatible:
+                console.print(
+                    f"  [yellow]![/yellow]  llama-cli prerequisite not ready: {llama_st.detail}"
+                )
+        if (
+            confirm(
+                "  Download/verify selected audio.cpp runtime and models now?",
+                default=True,
+            )
+            is True
+        ):
+            _download_selected_local_ai_assets(
+                stt_model=stt_id,
+                summary_model=sum_id,
+                diarize=want_diar,
+                hardware=str(tom["local_ai"].get("hardware") or DEFAULT_HARDWARE),
+                custom_store=str(tom["local_ai"].get("model_store") or ""),
+            )
 
 
 def configure_flac_preset(config: ConfigManager) -> None:
@@ -631,13 +940,14 @@ def interactive_config_wizard(config: ConfigManager) -> bool:
 
     categories = [
         ("show", "Show Configurations", show_configurations),
-        ("product", "Terminology Setting", configure_product_settings),
+        ("product", "Product & Dev Settings", configure_product_settings),
         ("ui", "UI Settings", configure_ui_settings),
         ("logging", "Logging Settings", configure_logging_settings),
         ("paths", "Filesystem Paths", configure_paths),
         ("audio", "Audio Media Settings", configure_audio_settings),
         ("video", "Video Media Settings", configure_video_settings),
         ("download", "Download Settings", configure_download_settings),
+        ("local_ai", "Local AI Settings", configure_local_ai_settings),
         ("ytdl", "Download Reliability Settings", configure_ytdl_settings),
         ("flac", "FLAC Preset Settings", configure_flac_preset),
         ("network", "Network Settings", configure_network_settings),

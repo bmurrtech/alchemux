@@ -50,8 +50,11 @@ REGISTRY: dict[str, FractureSpec] = {
     "E-USE-INVALID-URL": FractureSpec(
         code="E-USE-INVALID-URL",
         fracture_class=CLASS_USAGE,
-        cause="The URL is missing or not a valid http(s) URL.",
-        next_action='Pass a quoted URL, for example: alchemux "https://…"',
+        cause="The URL or local media path is missing or invalid.",
+        next_action=(
+            "Pass a quoted http(s) URL or an existing media file "
+            "(mp4, mkv, mov, webm, mp3, m4a, aac, flac, wav, ogg, opus)."
+        ),
         track_repeat=False,
     ),
     "E-USE-NO-TTY": FractureSpec(
@@ -150,6 +153,16 @@ REGISTRY: dict[str, FractureSpec] = {
         multi_cause=True,
         track_repeat=True,
     ),
+    "E-IN-LOCAL-MEDIA": FractureSpec(
+        code="E-IN-LOCAL-MEDIA",
+        fracture_class=CLASS_INPUT,
+        cause="The local media file could not be ingested.",
+        next_action=(
+            "Provide a readable file with an audio stream "
+            "(accepted: mp4, mkv, mov, webm, mp3, m4a, aac, flac, wav, ogg, opus)."
+        ),
+        track_repeat=False,
+    ),
     "E-EXT-NETWORK": FractureSpec(
         code="E-EXT-NETWORK",
         fracture_class=CLASS_EXTERNAL,
@@ -211,9 +224,7 @@ KI_COVERAGE: dict[str, dict[str, str]] = {
     "KI-003": {"code": "E-KI-HTTP-403"},
     "KI-004": {"code": "E-ENV-FFMPEG-MISSING"},
     "KI-005": {"code": "E-EXT-NETWORK"},
-    "KI-006": {
-        "no_code_reason": "Audio-only default is by design, not a failure."
-    },
+    "KI-006": {"no_code_reason": "Audio-only default is by design, not a failure."},
     "KI-007": {"code": "E-EXT-RATE-LIMIT"},
     "KI-008": {"code": "E-USE-NO-TTY"},
     "KI-009": {"code": "E-ENV-CLIPBOARD"},
@@ -360,9 +371,7 @@ def classify_exception(exc: BaseException) -> ClassifiedFailure:
         if isinstance(current, subprocess.CalledProcessError):
             cmd = " ".join(str(part) for part in (current.cmd or []))
             if "ffmpeg" in cmd or "ffprobe" in cmd:
-                return ClassifiedFailure(
-                    "E-KI-FFMPEG-EXIT", "nonzero_exit", "type"
-                )
+                return ClassifiedFailure("E-KI-FFMPEG-EXIT", "nonzero_exit", "type")
 
     text_hit = classify_text(str(exc))
     if text_hit.matched_by == "text":

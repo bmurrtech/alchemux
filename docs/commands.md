@@ -15,18 +15,20 @@ Complete reference for all Alchemux commands and options.
 
 ## Basic Usage
 
-The primary way to use Alchemux is to provide a URL for media transmutation.
+The primary way to use Alchemux is to provide a URL or a local media file path for transmutation.
 
 ```bash
-alchemux [OPTIONS] ["URL"]
+alchemux [OPTIONS] ["URL" | ./path/to/file.mp4]
 alchemux [OPTIONS] -- "URL"
-alchemux              # Interactive: prompts for URL (paste, no quotes)
-alchemux -p           # Use URL from clipboard (--clipboard)
+alchemux -- -leading-dash.mp4
+alchemux              # Interactive: prompts for URL or local media path
+alchemux -p           # Use URL or local media path from clipboard (--clipboard)
 ```
 
-To transmute a URL using current defaults (audio-only, FLAC 16 kHz mono):
+To transmute a URL or local file using current defaults (audio-only, FLAC 16 kHz mono):
 ```bash
 alchemux "https://example.com/video"
+alchemux ./talk.mp4 --transcribe
 ```
 
 This automatically performs the full transmutation pipeline: scribe → scry → profile → distill → mux → seal.
@@ -90,6 +92,13 @@ Tip: Run `alchemux` and paste the URL when prompted to avoid shell quoting issue
 | `--debug` | | Enable debug mode with full tracebacks (one-time override) |
 | `--verbose` | | Enable verbose logging (one-time override) |
 | `--plain` | | Disable colors and animations (one-time override) |
+| `--transcribe` | | Run local STT for this invocation (and summary if automatic summarization is on) |
+| `--no-transcribe` | | Skip local STT and summary for this invocation |
+| `--no-summarize` | | Keep transcript and skip local summary for this invocation |
+| `--language <code>` | | Source language hint for local STT (e.g. `auto`, `en`, `es`; one-run override) |
+| `--translate-to <lang>` | | Translate speech to target language (30B model only, `en` in v1; skips SRT/VTT/timeline; one-run override) |
+| `--audio-track <N>` | | 1-based audio stream index for local multi-track media files (one-run override) |
+| `--overwrite` | | Overwrite existing output files (including `.srt`, `.vtt`, `.speaker-timeline.json`) without prompting (one-time override) |
 | `--clipboard` | `-p` | Use URL from clipboard (paste) |
 | `--version` | `-v` | Show version and exit |
 | `--help` | `-h` | Show help and exit |
@@ -114,13 +123,31 @@ Tip: Run `alchemux` and paste the URL when prompted to avoid shell quoting issue
 
 ## Main Command Options
 
-### URL (Positional Argument)
+### URL or Local Media File (Positional Argument)
 
-The source URL to transmute. Can be from YouTube, Facebook, or any source supported by yt-dlp.
+The source URL (YouTube, Facebook, or any source supported by yt-dlp) or an existing readable local media file path.
+
+Accepted local extensions (must contain an audio stream): `mp4`, `mkv`, `mov`, `webm`, `mp3`, `m4a`, `aac`, `flac`, `wav`, `ogg`, `opus`.
 
 ```bash
 alchemux "https://youtube.com/watch?v=..."
+alchemux ./talk.mp4 --transcribe
+alchemux ./movie.mkv --audio-track 2 --video
 ```
+
+- The original local file is never modified. Missing, directory, unreadable, no-audio, corrupt, or unsupported files fail fast with the accepted-format list.
+- Multi-track audio selects the default-flagged stream, then `media.audio.preferred_language` (default `eng`), then the first audio stream. `--audio-track N` (1-based audio-stream order) overrides.
+- Local `--video` remuxes losslessly (`-c copy`) when codecs fit MP4, or normalizes to H.264/AAC MP4 (lossy) and records the mode in the companion info file. Audio-only input with `--video` warns and skips video. URL `--video` stays as downloaded and merged.
+- `alchemux batch` remains URL-only.
+
+### Captions, Companion Rewrite, Cancel & Resume
+
+- After mux (or local audio seal), Alchemux writes `.info.md` / `.info.txt` immediately with metadata before optional cloud upload and local STT, then rewrites it after upload, STT/captions, and summary (listing sibling sidecar paths when present).
+- Local STT writes sibling `<stem>.srt`, `<stem>.vtt` (converted via FFmpeg, default cue text without `Speaker N:` prefix), and `<stem>.speaker-timeline.json` on the sealed-audio clock. `--translate-to` keeps the translated Transcript and `Translated from <lang>` front matter while skipping SRT, VTT, and speaker timeline.
+- Ctrl+C during local STT or summary terminates child processes, keeps the sealed media and metadata companion, and exits with code 130 (cancellation, not a fracture).
+- Rerunning on an incomplete seal (missing Transcript or `.srt`/`.vtt`, or missing Summary when summarization is enabled) resumes local AI without re-downloading or re-ingesting. Complete outputs skip unless `--overwrite` is passed.
+- Both TTY and non-TTY/`--plain` runs report stage and elapsed duration for local-AI stages.
+- **Known 30B limitations:** On recordings longer than ~1 hour, 30B chunking resets speaker IDs per chunk (`Part k — speaker IDs reset`). In the Tolkien 5-speaker benchmark, 30B caption timing fell below the 0.80 threshold and remains a reported limitation (0.6B + diarizer remains the default).
 
 ### Format Configuration
 
@@ -180,12 +207,14 @@ The `alchemux config` wizard allows you to:
 
 **Available options in the wizard:**
 - Show Configurations
-- Terminology Setting
+- Product & Dev Settings (`product.arcane_terms`, `product.dev_mode`)
 - UI Settings
 - Logging Settings
 - Filesystem Paths
 - Audio Media Settings
 - Video Media Settings
+- Download Settings
+- Local AI Settings
 - FLAC Preset Settings
 - Network Settings
 - Storage Settings
@@ -208,6 +237,7 @@ Runs automatic diagnostics to check for common issues:
 - Output directory writability
 - Cloud storage credential configuration
 - Pointer file validity
+- Local AI readiness, 30B hardware fit warnings (Metal/CUDA), and unused-model checks (purge suppressed when `product.dev_mode = true`)
 
 If issues are found, the doctor offers interactive repair options with automatic backup creation.
 No command-line options needed — the doctor is designed to be simple and automatic.
@@ -286,7 +316,7 @@ alchemux config    # Select "Show Configurations" to display config directory lo
 - **Playlist URL**:  
   Enter a playlist URL; Alchemux expands it to individual entry URLs using yt-dlp. If expansion fails, you can process the playlist URL as a single job or cancel.
 
-**After URLs are loaded:** You can optionally apply one-time overrides (same as single-URL: `--debug`, `--flac`, `--video`, `--local`, `--s3`, `--gcp`, `--verbose`, `--plain`) via a checkbox. Overrides apply to the entire batch run and do not persist.
+**After URLs are loaded:** You can optionally apply one-time overrides (same as single-URL: `--debug`, `--flac`, `--video`, `--local`, `--s3`, `--gcp`, `--verbose`, `--plain`, `--transcribe`, `--no-transcribe`, `--no-summarize`, `--overwrite`) via a checkbox. Overrides apply to the entire batch run and do not persist.
 
 **Examples:**
 

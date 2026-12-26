@@ -151,7 +151,9 @@ def main(
         hidden=True,
     ),
     # Backward compatibility: accept old-style arguments at root
-    url: Optional[str] = typer.Argument(None, help="Source URL to transmute"),
+    url: Optional[str] = typer.Argument(
+        None, help="Source URL or local media file path to transmute"
+    ),
     flac: bool = typer.Option(
         False, "--flac", help="FLAC 16kHz mono conversion (one-time override)"
     ),
@@ -182,6 +184,42 @@ def main(
         None,
         "--download-dir",
         help="Directory for downloaded/converted files",
+    ),
+    transcribe: bool = typer.Option(
+        False,
+        "--transcribe",
+        help="Run local STT for this invocation (one-time override)",
+    ),
+    no_transcribe: bool = typer.Option(
+        False,
+        "--no-transcribe",
+        help="Skip local STT and summary for this invocation",
+    ),
+    no_summarize: bool = typer.Option(
+        False,
+        "--no-summarize",
+        help="Keep the transcript and skip local summary for this invocation",
+    ),
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        help="Overwrite existing output files without prompting (one-time override)",
+    ),
+    language: Optional[str] = typer.Option(
+        None,
+        "--language",
+        help="Source language hint for local STT (e.g. auto, en, es; one-time override)",
+    ),
+    translate_to: Optional[str] = typer.Option(
+        None,
+        "--translate-to",
+        help="Translate speech to target language (30B model only, 'en' in v1; one-time override)",
+    ),
+    audio_track: Optional[int] = typer.Option(
+        None,
+        "--audio-track",
+        min=1,
+        help="1-based audio stream index for local multi-track media files (one-time override)",
     ),
     # Note: Removed --audio-format, --video-format, --save-path per simplified CLI design
     # Use `alchemux config` wizard for persistent configuration changes
@@ -266,6 +304,13 @@ def main(
                 plain=plain,
                 no_config=no_config,
                 download_dir_override=download_dir,
+                transcribe=transcribe,
+                no_transcribe=no_transcribe,
+                no_summarize=no_summarize,
+                overwrite=overwrite,
+                language=language,
+                translate_to=translate_to,
+                audio_track=audio_track,
             )
             return
         # Typer parsed the command name as the optional url argument (e.g. "alchemux batch").
@@ -273,7 +318,15 @@ def main(
         if url == "batch":
             from app.cli.commands.batch import batch
 
-            batch()
+            batch(
+                transcribe=transcribe,
+                no_transcribe=no_transcribe,
+                no_summarize=no_summarize,
+                overwrite=overwrite,
+                language=language,
+                translate_to=translate_to,
+                audio_track=audio_track,
+            )
             return
         if url == "doctor":
             from app.cli.commands.doctor import doctor
@@ -327,6 +380,11 @@ def main(
         verbose_final = verbose or overrides.get("verbose", False)
         plain_final = plain or overrides.get("plain", False)
 
+        transcribe_final = transcribe or overrides.get("transcribe", False)
+        no_transcribe_final = no_transcribe or overrides.get("no_transcribe", False)
+        no_summarize_final = no_summarize or overrides.get("no_summarize", False)
+        overwrite_final = overwrite or overrides.get("overwrite", False)
+
         from app.cli.commands.invoke import invoke
 
         invoke(
@@ -344,6 +402,13 @@ def main(
             plain=plain_final,
             no_config=no_config,
             download_dir_override=download_dir,
+            transcribe=transcribe_final,
+            no_transcribe=no_transcribe_final,
+            no_summarize=no_summarize_final,
+            overwrite=overwrite_final,
+            language=language,
+            translate_to=translate_to,
+            audio_track=audio_track,
         )
         return
 

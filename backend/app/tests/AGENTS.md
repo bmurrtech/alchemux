@@ -150,6 +150,27 @@ Even in verbose mode, never print values for keys containing `KEY`, `SECRET`, `T
 | `test_debug_repeat_state.py` | Repeat window, TTL, corrupt state, environment limits |
 | `test_local_failure_fixtures.py` | Local HTTP, missing FFmpeg, SIGINT, unwritable dir |
 | `test_live_media_probe.py` | Opt-in live probes (`ALCHEMUX_LIVE=1`) |
+| `test_local_ai.py` | Local STT/summary companion sections, config, flags, adapters, setup, debug |
+
+### Optional local regression harness
+
+If `local_tests/` exists on this machine, check it before changing STT, VAD,
+diarization, summary, or model/runtime files. When those files changed, optionally
+run the local regression unit tests for edge cases:
+
+```bash
+uv run --group dev python -m pytest local_tests -q
+```
+
+Read `local_tests/README.md` for fixture ids, Unicode filename handling, PASS/FAIL
+rubrics, and the `local_tests/benchmarks/YYYY-MM-DD-<test-log-name>.md` log
+convention. Keep `/local_tests/` gitignored. Do not copy copyrighted audio,
+ground-truth transcripts, or lyrics into tracked files or CI. The public suite
+remains:
+
+```bash
+uv run --group dev python -m pytest backend/app/tests -q
+```
 
 ### PRD7 expectations (config)
 

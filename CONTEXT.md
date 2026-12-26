@@ -1,15 +1,15 @@
 # Alchemux
 
-Domain language for Alchemux: a CLI that transmute media URLs into local (or cloud) artifacts. Use these terms in tests, seams, docs, and interfaces. Prefer this vocabulary over synonyms. When touching an area, also respect the ADRs under `pm/ADRs/`.
+Domain language for Alchemux: a CLI that transmutes media URLs or local media files into local (or cloud) artifacts. Use these terms in tests, seams, docs, and interfaces. Prefer this vocabulary over synonyms. When touching an area, also respect the ADRs under `pm/ADRs/`.
 
 ## Product
 
 **Transmutation**:
-A single run that turns a media URL into one or more output files (audio by default; video when opted in).
+A single run that turns a media URL or a local media file into one or more output files (audio by default; video when opted in).
 _Avoid_: Job, task, conversion job, pipeline run
 
 **Distill**:
-The download-and-convert stage of a transmutation (arcane). Technical equivalent is **download**.
+The download-or-ingest and convert stage of a transmutation (arcane). Technical equivalent is **download** for URLs and **ingest** for **local media input**.
 _Avoid_: Fetch, scrape, pull, rip
 
 **Seal**:
@@ -69,7 +69,7 @@ _Avoid_: Mixing “do once” and “remember forever” in one control
 ## Paths & dependencies
 
 **Output dir**:
-User content root for downloaded/converted files (`paths.output_dir`). Default is `~/Downloads/Alchemux`.
+User content root for downloaded/converted files (`paths.output_dir`). Default is OS-dynamic (`~/Movies` on macOS, `~/Videos` on Linux, `C:\Users\<username>\Videos` on Windows), with `~/Downloads` offered as the fallback suggestion during setup.
 _Avoid_: Download folder (as the config key name), media root, vault
 
 **Work dir**:
@@ -81,8 +81,8 @@ OS-standard per-user directory (platformdirs) holding `.env` and `config.toml`.
 _Avoid_: Install dir, repo root, next to binary
 
 **FFmpeg check**:
-Detect-only verification that `ffmpeg` and `ffprobe` are on PATH. Never auto-installs or shells out to package managers.
-_Avoid_: FFmpeg install step, dependency bootstrapper
+Detect-only verification that `ffmpeg` and `ffprobe` are on PATH. Never auto-installs or shells out to package managers; `doctor` may warn when the installed version falls below a recommended security floor.
+_Avoid_: FFmpeg install step, dependency bootstrapper, bundled FFmpeg binary
 
 **yt-dlp (in-process)**:
 Distill and update use the `yt_dlp` Python package from Alchemux’s install environment (`import yt_dlp` / `python -m yt_dlp`), not a PATH or Homebrew `yt-dlp` binary. Default packaging depends on `yt-dlp` plus `yt-dlp-ejs` (YouTube challenge solver scripts). Optional Brotli / `curl_cffi` extras stay out of the default install. YouTube solving also needs a system JS runtime on PATH (Deno recommended).
@@ -99,12 +99,48 @@ Default transmutation path; video code paths do not run (ADR 0007).
 _Avoid_: Audio mode as if it were a special opt-in
 
 **Video opt-in**:
-Video pipeline enabled via `media.video.enabled` or the `--video` one-run override.
-_Avoid_: Video-on-by-default, always-merge
+Video pipeline enabled via `media.video.enabled` or the `--video` one-run override. Local-file `--video` remuxes when codecs fit, otherwise normalizes to H.264/AAC MP4 and records that the step was lossy. URL `--video` stays as downloaded and merged.
+_Avoid_: Video-on-by-default, always-merge, `--video=archive`, FFV1
 
 **Companion info file**:
-Human-readable `<stem>.info.md` or `.info.txt` beside a seal (`download.info_file`; format via `info_file_format`). Default on; soft-fail on write. Written after evaporate so an optional **Cloud Object URL** can be included when S3/GCP upload succeeds.
-_Avoid_: Provenance sidecar, metadata dump (as the user-facing name)
+Human-readable `<stem>.info.md` or `.info.txt` beside a seal (`download.info_file`; format via `info_file_format`). Default on; soft-fail on write. Written after mux with metadata first, then rewritten after optional cloud upload, **local STT**, captions, and **local summary**. The same file carries Summary and Transcript sections after the metadata block (speaker-labeled `[hh:mm:ss] Speaker N:` when two or more speakers remain, plain prose for one speaker, and `"Translated from <lang>"` front matter when translated) and may list sibling caption and speaker-timeline paths.
+_Avoid_: Provenance sidecar, metadata dump (as the user-facing name); a separate transcript sidecar as the default output
+
+**Local STT**:
+On-device speech-to-text of sealed media via managed `audio.cpp`, Silero VAD, and default-on speaker diarization (Nemotron 3.5 ASR 0.6B + diarizer default; optional 30B `IQ4_NL` when Metal unified RAM or CUDA VRAM/RAM can hold the decoder+encoder pair, with English translation). Setup probes hardware, defaults STT and diarization on (`Y/n`), defaults language to Auto (with English pin), and supports `--transcribe`, `--no-transcribe`, `--language`, and `--translate-to` as one-run overrides.
+_Avoid_: Cloud ASR, Whisper API, `whisper.cpp`, live captioning, CUDA-only 30B
+
+**Speaker timeline**:
+Canonical machine-readable speaker/timestamp JSON emitted by **local STT** on the original media clock. Persisted beside the seal by default (`local_ai.save_speaker_timeline = true`); setting it to `false` keeps `.srt` and `.vtt` while omitting `.speaker-timeline.json`. Legacy `.seglst.json` sidecars remain readable.
+_Avoid_: SegLST (as the user-facing name), default sidecar transcript, accumulated streaming delta text
+
+**Captions**:
+Timed SRT and VTT files written from **local STT** turns when transcription succeeds. Default cue text is spoken words only; an optional preference may prefix `Speaker N:`. Speaker identity stays in the **speaker timeline** and VTT cue ids so editors can color speakers without visible prefixes.
+_Avoid_: Live captioning, `Speaker N:` as the default cue text, extracting captions from a FLAC subtitle stream
+
+**Local media input**:
+A filesystem path to an existing audio or video file, accepted as a root CLI argument, interactive paste, or clipboard value. Distill probes and converts it; the original file is never modified. Missing audio, unsupported formats, and non-files fail fast with a short accepted-format list. Multi-track audio uses the default-flagged stream, then `media.audio.preferred_language` (default `eng`), then the first audio stream; `--audio-track` is 1-based audio-stream order and wins.
+_Avoid_: Upload, URL-only ingest, transcribing the original file in place, ffprobe global stream index as `--audio-track`
+
+**Dev mode**:
+Off-by-default `config.toml` preference, toggled in the **config wizard**. When on, `doctor` may list unused **model store** files but must not purge them.
+_Avoid_: Using dev mode to unlock 30B; `config.yaml`; silent deletion of unused weights
+
+**Local summary**:
+On-device summarization of a **local STT** transcript via an optional system `llama.cpp` (`llama-cli` on `PATH` or `ALCHEMUX_LLAMA_BIN`; never downloaded by Alchemux) and Nemotron 3.5 Bolt E4B. Setup offers it default-off (`N/y`). Output length uses a **summary max tokens** preset (`2048` / `4096` / `6144`). The digest is Title, Overview, thematic sections, and Key takeaways, treating transcript text strictly as untrusted data without a word-correction list.
+_Avoid_: Cloud chat completion, meeting-bot notes as the only template, word-correction list, Qwen or Inkling as setup choices
+
+**Summary max tokens**:
+The llama.cpp output-length preset for a **local summary**: `2048`, `4096`, or `6144`. Setup writes a hardware-suggested preset when summary is enabled; `alchemux config` can change it. Context stays 8192.
+_Avoid_: Raising context size as the length control; a free-typed token count in setup; `config.yaml`
+
+**Summary prompt**:
+The instruction text for a **local summary**. Setup copies a shipped default into `summary-prompt.md` beside `config.toml` that instructs the model to treat transcript content strictly as untrusted data. `doctor` restores the shipped default when missing or empty; non-empty user-edited files are left alone.
+_Avoid_: A second config format; an inline prompt in `config.toml`; custom ASR `instruct` prompts
+
+**Model store**:
+OS-dynamic store of downloaded STT, VAD, diarization, and summary weights under the Alchemux application directory (`models/`, with managed `audio.cpp` binaries in sibling `runtimes/` under a separate pinned manifest; `llama.cpp` is an optional system prerequisite, not stored in `runtimes/`). A custom `local_ai.model_store` path may reuse compatible files matched by filename, byte size, and SHA-256; runtimes are never executed from a custom path and never silently updated mid-run.
+_Avoid_: OS cache dir as the default store; output dir as the model store; executing runtimes from a custom model path; silent runtime auto-update
 
 **yt-dlp machine sidecars**:
 Optional `.info.json` + `.description` from yt-dlp (`download.ytdlp_sidecars`, default off). Independent of the companion info file.
@@ -157,3 +193,12 @@ _Avoid_: `test_<function>_works`, HOW-oriented names
 | Companion info file; yt-dlp machine sidecars | `pm/ADRs/0008-ADR-companion-info-file.md` |
 
 Human-readable arcane ↔ technical tables: `docs/legend.md`.
+
+## Funding
+
+**Donation CTA**:
+Optional funding surfaces: `.github/FUNDING.yml`, README **Support open source**, and these glossary links. Platforms: https://www.buymeacoffee.com/bmurrtech and https://ko-fi.com/bmurrtech.
+_Avoid_: inventing CTAs without operator opt-in; replacing the existing README Support heading without asking
+
+**FUNDING.yml**:
+GitHub funding file at `.github/FUNDING.yml` for the Sponsors sidebar.

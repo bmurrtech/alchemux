@@ -34,13 +34,9 @@ CANARIES = (
 def _seed_config(cfg: Path) -> None:
     cfg.mkdir(parents=True, exist_ok=True)
     (cfg / "config.toml").write_text(
-        "[paths]\noutput_dir = './downloads'\n"
-        f"# planted {CANARIES[0]}\n"
+        "[paths]\noutput_dir = './downloads'\n" f"# planted {CANARIES[0]}\n"
     )
-    (cfg / ".env").write_text(
-        f"S3_SECRET_KEY={CANARIES[0]}\n"
-        f"NOTE={CANARIES[1]}\n"
-    )
+    (cfg / ".env").write_text(f"S3_SECRET_KEY={CANARIES[0]}\n" f"NOTE={CANARIES[1]}\n")
 
 
 def test_debug_report_omits_planted_canaries(
@@ -78,9 +74,7 @@ def test_debug_report_omits_planted_canaries(
     assert "canary-user" not in blob
 
 
-def test_secret_scan_hit_leaves_no_debug_artifacts(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_secret_scan_hit_leaves_no_debug_artifacts(tmp_path: Path, monkeypatch) -> None:
     cfg = tmp_path / "cfg"
     _seed_config(cfg)
     monkeypatch.setenv("ALCHEMUX_CONFIG_DIR", str(cfg))
@@ -100,9 +94,7 @@ def test_secret_scan_hit_leaves_no_debug_artifacts(
     assert list(cfg.rglob("issue.md")) == []
 
 
-def test_partial_write_unlinks_debug_artifacts(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_partial_write_unlinks_debug_artifacts(tmp_path: Path, monkeypatch) -> None:
     work = tmp_path / "work"
     work.mkdir()
     original = Path.write_text
@@ -136,9 +128,7 @@ def test_issue_url_stays_within_budget_and_truncates_stably() -> None:
     assert len(first) <= 2000
 
 
-def test_second_debug_run_overwrites_first_bundle(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_second_debug_run_overwrites_first_bundle(tmp_path: Path, monkeypatch) -> None:
     cfg = tmp_path / "cfg"
     _seed_config(cfg)
     monkeypatch.setenv("ALCHEMUX_CONFIG_DIR", str(cfg))

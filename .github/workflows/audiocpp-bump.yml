@@ -1,0 +1,37 @@
+name: audio.cpp bump check & advisory watch
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-audiocpp-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Check latest 0xShug0/audio.cpp release and FFmpeg advisory feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          CURRENT=$(python3 -c "import re,pathlib; m=re.search(r'AUDIOCPP_RELEASE = \"([^\"]+)\"', pathlib.Path('backend/app/core/runtime_manager.py').read_text()); print(m.group(1) if m else '')")
+          LATEST=$(gh release view -R 0xShug0/audio.cpp --json tagName -q .tagName)
+          echo "pinned=$CURRENT latest=$LATEST"
+          echo "CURRENT=$CURRENT" >> "$GITHUB_ENV"
+          echo "LATEST=$LATEST" >> "$GITHUB_ENV"
+          if [ "$CURRENT" != "$LATEST" ]; then
+            python3 scripts/generate_audiocpp_manifest.py "$LATEST" > /tmp/audiocpp-manifest.json
+            echo "manifest generated for $LATEST"
+          fi
+          gh api repos/0xShug0/audio.cpp/security-advisories --jq '.[0:5] | .[].summary' || true
+
+      - name: Run contract tests (loader, devices JSON schema, offline suite)
+        run: |
+          uv sync --group dev
+          uv run --group dev python -m pytest backend/app/tests/test_local_ai.py -q

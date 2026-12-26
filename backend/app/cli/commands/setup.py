@@ -10,11 +10,6 @@ from rich.console import Console
 from app.cli.output import ArcaneConsole
 from app.cli.prompts import confirm
 from app.core.config_manager import ConfigManager
-from app.core.setup_wizard import (
-    interactive_gcp_setup,
-    interactive_s3_setup,
-    smart_setup,
-)
 
 
 def setup(
@@ -43,6 +38,12 @@ def setup(
     Flags:
     - --reset: Restore default configuration (with confirmation)
     """
+    from app.core.setup_wizard import (
+        interactive_gcp_setup,
+        interactive_s3_setup,
+        smart_setup,
+    )
+
     rich_console = Console()
 
     # Read arcane_terms from env, default True

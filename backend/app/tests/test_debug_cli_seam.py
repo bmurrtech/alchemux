@@ -30,9 +30,7 @@ def _seed_config(cfg: Path) -> None:
     (cfg / ".env").write_text("")
 
 
-def test_invalid_url_exits_usage_without_debug_cta(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_invalid_url_exits_usage_without_debug_cta(tmp_path: Path, monkeypatch) -> None:
     cfg = tmp_path / "cfg"
     _seed_config(cfg)
     monkeypatch.setenv("ALCHEMUX_CONFIG_DIR", str(cfg))
@@ -48,9 +46,7 @@ def test_invalid_url_exits_usage_without_debug_cta(
     assert "Run alchemux debug" not in combined
 
 
-def test_no_url_noninteractive_prints_no_tty_code(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_no_url_noninteractive_prints_no_tty_code(tmp_path: Path, monkeypatch) -> None:
     cfg = tmp_path / "cfg"
     _seed_config(cfg)
     monkeypatch.setenv("ALCHEMUX_CONFIG_DIR", str(cfg))

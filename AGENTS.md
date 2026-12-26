@@ -10,12 +10,14 @@ Alchemux is a terminal-first media CLI (Python 3.12+) wrapping yt-dlp and system
 
 - `backend/app/` — CLI, distill/seal pipeline, cloud, config
 - `backend/app/tests/` — pytest suite
-- `docs/` — install, commands, configs, known issues, debug reporting
+- `scripts/` — dev-only maintenance helpers (`generate_audiocpp_manifest.py` for pinned `audio.cpp` release manifests; `tiered_dep_upgrade.py` for cascading 3-pass `uv.lock` upgrades; `changelog_release_notes.py` to wrap editorial GitHub Release notes)
+- `docs/` — install, commands, configs, known issues, debug reporting, editorial release notes under `docs/releases/`
 - `docs/adr/` — architecture decision records (catalog stub in `docs/adr/index.md`)
 - `knowledge/` — OKF index; glossary lives in CONTEXT.md
-- `.scratch/` — local untracked agent dumps only (`diagrams/`, `adr-optics/`; gitignored)
+- `.scratch/` — local untracked agent dumps only (`visuals/`, `adr-optics/`; gitignored)
+- `local_tests/` — optional local-only benchmark media and regression harness (gitignored)
 - `CHANGELOG.md` — Keep a Changelog; keep `## [Unreleased]` current after implement/review
-- `.github/workflows/` — `ci.yml`, `prek.yml`, `release.yml`
+- `.github/workflows/` — `ci.yml`, `prek.yml`, `release.yml`, `audiocpp-bump.yml`, `deps-watch.yml`
 
 ## Setup
 
@@ -26,7 +28,7 @@ prek install --install-hooks
 
 Alternate (editable without sync): `uv pip install -e .` then install pytest / use `uv run --group dev …`.
 
-System FFmpeg (`ffmpeg` + `ffprobe` on PATH) required for real runs. YouTube on current yt-dlp also needs `yt-dlp-ejs` (declared dependency) and a JS runtime on PATH (Deno recommended). See [docs/install.md](docs/install.md), [CONTRIBUTING.md](CONTRIBUTING.md).
+System FFmpeg (`ffmpeg` + `ffprobe` on PATH) required for real runs. YouTube on current yt-dlp also needs `yt-dlp-ejs` (declared dependency) and a JS runtime on PATH (Deno recommended). Optional local summarization requires system `llama.cpp` (`llama-cli` on `PATH` or `ALCHEMUX_LLAMA_BIN`); `audio.cpp` (local STT/VAD/diarization) remains Alchemux-managed. See [docs/install.md](docs/install.md), [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Validation
 
@@ -36,7 +38,7 @@ prek run --all-files
 uv lock --check
 ```
 
-CI (push/PR): [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (prek + pytest + uv smoke on Ubuntu/Windows/macOS), [`.github/workflows/prek.yml`](.github/workflows/prek.yml). Release on `v*` tags: [`.github/workflows/release.yml`](.github/workflows/release.yml); maintainer notes in [CONTRIBUTING.md](CONTRIBUTING.md).
+CI (push/PR): [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (prek + pytest + uv smoke on Ubuntu/Windows/macOS), [`.github/workflows/prek.yml`](.github/workflows/prek.yml). Scheduled maintenance: [`.github/workflows/audiocpp-bump.yml`](.github/workflows/audiocpp-bump.yml) (`audio.cpp` release/advisory check) and [`.github/workflows/deps-watch.yml`](.github/workflows/deps-watch.yml) (weekly 3-pass `uv.lock` upgrade via `scripts/tiered_dep_upgrade.py`). Release on `v*` tags: [`.github/workflows/release.yml`](.github/workflows/release.yml); maintainer notes in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Ruff (lint + format) via prek (`prek.toml` + `[tool.ruff]` in `pyproject.toml`). Target: py312, line-length 88.
 
@@ -49,7 +51,7 @@ Ruff (lint + format) via prek (`prek.toml` + `[tool.ruff]` in `pyproject.toml`).
 ## Git / PR
 
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AI-POLICY.md](AI-POLICY.md).
-- Do not commit `.scratch/`, `/pm/`, `/docs/prd/`, or harness dirs (`.agents/`, `.claude/`, `.cursor/`).
+- Do not commit `.scratch/`, `/local_tests/`, `/pm/`, `/docs/prd/`, or harness dirs (`.agents/`, `.claude/`, `.cursor/`).
 - Do not commit, push, tag, release, or open a PR unless requested.
 
 ## Release cut
@@ -74,13 +76,14 @@ When cutting a version (authorized `version` + channel; tag `v<version>`):
 
 - Never hardcode credentials, tokens, or cloud keys.
 - Mask secrets in logs and error output.
-- Dependency / Oct 2026 Brotli triage: [docs/known-issues.md — Dependency security](docs/known-issues.md#dependency-security-oct-2026). Default install is `yt-dlp` + `yt-dlp-ejs` and omits optional Brotli; keep system FFmpeg current.
+- Dependency / Oct 2026 Brotli triage: [docs/known-issues.md — Dependency security](docs/known-issues.md#dependency-security-oct-2026). Default install is `yt-dlp` + `yt-dlp-ejs` and omits optional Brotli; keep system FFmpeg current. Weekly dependency hygiene runs via [`.github/workflows/deps-watch.yml`](.github/workflows/deps-watch.yml) (3-pass cascading PRs) paired with GitHub Dependabot security alerts for out-of-band CVEs.
 
 ## Testing
 
 ### Test index (OKF)
 
-_Stub — populate via tdd / coverage skills as tests gain OKF IDs._
+- [Local AI tests](knowledge/local-ai-tests.md) — `uv run --group dev python -m pytest backend/app/tests/test_local_ai.py backend/app/tests/test_cancel_resume.py backend/app/tests/test_local_media.py -q`
+- Optional local STT regression (only if `local_tests/` exists) — `uv run --group dev python -m pytest local_tests -q`; see `local_tests/README.md`
 
 ## References
 

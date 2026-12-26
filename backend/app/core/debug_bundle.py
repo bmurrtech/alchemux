@@ -124,6 +124,109 @@ def collect_doctor_checks() -> list[tuple[str, str]]:
     ffmpeg_st, ffprobe_st = check_media_deps()
     checks.append(("ffmpeg", "pass" if ffmpeg_st.found else "fail"))
     checks.append(("ffprobe", "pass" if ffprobe_st.found else "fail"))
+    try:
+        from app.core.hardware import probe_hardware_preinstall
+        from app.core.local_ai_config import (
+            DEFAULT_DIARIZER_MODEL,
+            DEFAULT_HARDWARE,
+            DEFAULT_STT_MODEL,
+            DEFAULT_SUMMARY_MODEL,
+            default_local_ai_root_dir,
+            default_models_dir,
+        )
+        from app.core.model_registry import get_model, is_30b_stt_model
+        from app.core.model_store import resolve_model_file
+        from app.core.runtime_manager import (
+            describe_runtime_status,
+            preferred_backend_for_hardware,
+        )
+
+        rt_root = default_local_ai_root_dir()
+        models_dir = default_models_dir()
+        custom_store = (config.get("local_ai.model_store") or "").strip()
+        hw = probe_hardware_preinstall(
+            config.get("local_ai.hardware") or DEFAULT_HARDWARE
+        )
+        backend = preferred_backend_for_hardware(hw.backend)
+        audiocpp_st = describe_runtime_status(rt_root, "audiocpp", backend=backend)
+        llama_st = describe_runtime_status(rt_root, "llama", backend=backend)
+        checks.append(
+            (
+                "local_ai_audiocpp_runtime",
+                "outdated"
+                if audiocpp_st.outdated
+                else ("pass" if audiocpp_st.binary is not None else "absent"),
+            )
+        )
+        checks.append(
+            (
+                "local_ai_llama_runtime",
+                "pass"
+                if (llama_st.binary is not None and llama_st.compatible)
+                else (
+                    "incompatible" if llama_st.source == "incompatible" else "absent"
+                ),
+            )
+        )
+        checks.append(("local_ai_backend", backend))
+        stt_id = config.get("local_ai.stt_model") or DEFAULT_STT_MODEL
+        stt_spec = get_model(stt_id)
+        sum_spec = get_model(
+            config.get("local_ai.summary_model") or DEFAULT_SUMMARY_MODEL
+        )
+        stt_ready = resolve_model_file(
+            filename=stt_spec["filename"],
+            expected_size=int(stt_spec.get("size") or 0),
+            expected_sha256=str(stt_spec.get("sha256") or ""),
+            models_dir=models_dir,
+            custom_store=custom_store or None,
+        ) is not None and all(
+            resolve_model_file(
+                filename=sc["filename"],
+                expected_size=int(sc.get("size") or 0),
+                expected_sha256=str(sc.get("sha256") or ""),
+                models_dir=models_dir,
+                custom_store=custom_store or None,
+            )
+            is not None
+            for sc in stt_spec.get("sidecars") or []
+        )
+        sum_ready = (
+            resolve_model_file(
+                filename=sum_spec["filename"],
+                expected_size=int(sum_spec.get("size") or 0),
+                expected_sha256=str(sum_spec.get("sha256") or ""),
+                models_dir=models_dir,
+                custom_store=custom_store or None,
+            )
+            is not None
+        )
+        diarize_on = config.get_bool("local_ai.diarize", default=True)
+        diar_status = "disabled"
+        if diarize_on and is_30b_stt_model(stt_id):
+            diar_status = "builtin"
+        elif diarize_on:
+            diar_spec = get_model(DEFAULT_DIARIZER_MODEL)
+            diar_ready = (
+                resolve_model_file(
+                    filename=diar_spec["filename"],
+                    expected_size=int(diar_spec.get("size") or 0),
+                    expected_sha256=str(diar_spec.get("sha256") or ""),
+                    models_dir=models_dir,
+                    custom_store=custom_store or None,
+                )
+                is not None
+            )
+            diar_status = "ready" if diar_ready else "missing"
+        checks.append(("local_ai_stt_model", "ready" if stt_ready else "missing"))
+        checks.append(("local_ai_summary_model", "ready" if sum_ready else "missing"))
+        checks.append(("local_ai_diarize", diar_status))
+        auto_stt = config.get_bool("local_ai.auto_transcribe", default=False)
+        auto_sum = config.get_bool("local_ai.auto_summarize", default=False)
+        checks.append(("local_ai_auto_transcribe", "on" if auto_stt else "off"))
+        checks.append(("local_ai_auto_summarize", "on" if auto_sum else "off"))
+    except Exception:
+        checks.append(("local_ai", "fail"))
     return checks
 
 

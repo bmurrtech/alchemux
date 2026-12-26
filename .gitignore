@@ -439,6 +439,7 @@ htmlcov/
 .venv-release/
 eula_config.json
 config.toml
+/summary-prompt.md
 
 # -----------------------------------------------------------------------------
 # Docker
@@ -516,3 +517,4 @@ settings.local.*
 .claude/
 /docs/prd/
 .scratch/
+/local_tests/

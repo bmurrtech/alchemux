@@ -96,8 +96,13 @@ def test_missing_ffmpeg_exits_environment_without_debug_cta(
     env["PATH"] = str(tmp_path / "empty-bin")
     (tmp_path / "empty-bin").mkdir()
     result = _run_cli(
-        ["--plain", "--no-config", "--download-dir", str(tmp_path / "out"),
-         "https://example.invalid/watch"],
+        [
+            "--plain",
+            "--no-config",
+            "--download-dir",
+            str(tmp_path / "out"),
+            "https://example.invalid/watch",
+        ],
         env,
     )
     combined = (result.stdout or "") + (result.stderr or "")

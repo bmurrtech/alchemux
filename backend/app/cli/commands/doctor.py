@@ -6,6 +6,7 @@ Standalone command for diagnosing and fixing configuration issues.
 
 import os
 from pathlib import Path
+from typing import Optional
 
 import typer
 from rich.console import Console
@@ -151,7 +152,20 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
                 console.print(f"[red]✗[/red] Repair 'fix_pointer' failed: {e}")
                 repair_success = False
 
-    for repair_id in selected_repairs:
+    # Ensure repairs execute in safe order: migrate config -> upgrade runtime -> download assets -> purge unused.
+    _repair_order = {
+        "migrate_stt_model": 8,
+        "migrate_summary_model": 10,
+        "upgrade_audiocpp_runtime": 15,
+        "repair_local_ai": 20,
+        "purge_legacy_llama_runtime": 85,
+        "purge_unused_models": 90,
+    }
+    ordered_repairs = sorted(
+        selected_repairs, key=lambda rid: _repair_order.get(rid, 50)
+    )
+
+    for repair_id in ordered_repairs:
         if repair_id in POINTER_REPAIR_IDS:
             continue
         try:
@@ -185,6 +199,90 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
                     f"[green]✓[/green] Set output directory to default: {default_path}"
                 )
 
+            elif repair_id == "migrate_stt_model":
+                from app.core.local_ai_config import DEFAULT_STT_MODEL
+                from app.core.model_registry import normalize_model_id
+
+                raw_stt = config.get("local_ai.stt_model") or DEFAULT_STT_MODEL
+                target_stt = normalize_model_id(raw_stt)
+                config.set("local_ai.stt_model", target_stt)
+                console.print(
+                    f"[green]✓[/green] Updated local_ai.stt_model: "
+                    f"{raw_stt} -> {target_stt}"
+                )
+
+            elif repair_id == "migrate_summary_model":
+                from app.core.local_ai_config import DEFAULT_SUMMARY_MODEL
+                from app.core.model_registry import normalize_model_id
+
+                raw_sum = config.get("local_ai.summary_model") or DEFAULT_SUMMARY_MODEL
+                target_sum = normalize_model_id(raw_sum)
+                config.set("local_ai.summary_model", target_sum)
+                console.print(
+                    f"[green]✓[/green] Updated local_ai.summary_model: "
+                    f"{raw_sum} -> {target_sum}"
+                )
+
+            elif repair_id == "upgrade_audiocpp_runtime":
+                from app.core.hardware import probe_hardware_preinstall
+                from app.core.local_ai_config import (
+                    DEFAULT_HARDWARE,
+                    default_local_ai_root_dir,
+                )
+                from app.core.runtime_manager import (
+                    preferred_backend_for_hardware,
+                    upgrade_runtime_binary,
+                )
+
+                hw = probe_hardware_preinstall(
+                    config.get("local_ai.hardware") or DEFAULT_HARDWARE
+                )
+                backend = preferred_backend_for_hardware(hw.backend)
+                binary = upgrade_runtime_binary(
+                    default_local_ai_root_dir(),
+                    "audiocpp",
+                    backend=backend,
+                )
+                console.print(f"[green]✓[/green] Upgraded audio.cpp runtime: {binary}")
+
+            elif repair_id == "repair_local_ai":
+                from app.core.local_ai_config import (
+                    DEFAULT_HARDWARE,
+                    DEFAULT_STT_MODEL,
+                    DEFAULT_SUMMARY_MODEL,
+                )
+                from app.core.model_registry import normalize_model_id
+                from app.core.setup_wizard import _download_selected_local_ai_assets
+
+                stt_model = normalize_model_id(
+                    config.get("local_ai.stt_model") or DEFAULT_STT_MODEL
+                )
+                auto_sum = config.get_bool("local_ai.auto_summarize", default=False)
+                diarize = config.get_bool("local_ai.diarize", default=True)
+                hardware = config.get("local_ai.hardware") or DEFAULT_HARDWARE
+                summary_model = (
+                    normalize_model_id(
+                        config.get("local_ai.summary_model") or DEFAULT_SUMMARY_MODEL
+                    )
+                    if auto_sum
+                    else ""
+                )
+                ok = _download_selected_local_ai_assets(
+                    stt_model=stt_model,
+                    summary_model=summary_model,
+                    diarize=diarize,
+                    hardware=hardware,
+                    custom_store=(config.get("local_ai.model_store") or "").strip(),
+                )
+                if not ok:
+                    repair_success = False
+
+            elif repair_id == "purge_legacy_llama_runtime":
+                _prompt_and_purge_legacy_llama_runtime(config)
+
+            elif repair_id == "purge_unused_models":
+                _prompt_and_purge_unused_models(config)
+
             else:
                 console.print(f"[yellow]![/yellow]  Unknown repair: {repair_id}")
 
@@ -201,6 +299,167 @@ def _run_repair_menu(config: ConfigManager, repair_options: list, issues: list) 
                 console.print("[green]✓[/green] Configuration restored from backup")
             else:
                 console.print("[red]✗[/red] Restore failed")
+
+
+def _active_model_filenames(config: ConfigManager) -> list[str]:
+    """Return active filenames in Alchemux's models dir (excludes unused diarizer)."""
+    from app.core.local_ai_config import (
+        DEFAULT_DIARIZER_MODEL,
+        DEFAULT_STT_MODEL,
+        DEFAULT_SUMMARY_MODEL,
+        DEFAULT_VAD_MODEL,
+    )
+    from app.core.model_registry import get_model, is_30b_stt_model, normalize_model_id
+
+    stt_id = normalize_model_id(config.get("local_ai.stt_model") or DEFAULT_STT_MODEL)
+    sum_id = normalize_model_id(
+        config.get("local_ai.summary_model") or DEFAULT_SUMMARY_MODEL
+    )
+    diarize = config.get_bool("local_ai.diarize", default=True)
+    stt_spec = get_model(stt_id)
+    sum_spec = get_model(sum_id)
+    vad_spec = get_model(DEFAULT_VAD_MODEL)
+    keep = [stt_spec["filename"], sum_spec["filename"], vad_spec["filename"]]
+    for sc in stt_spec.get("sidecars") or []:
+        keep.append(sc["filename"])
+    if diarize and not is_30b_stt_model(stt_id):
+        keep.append(get_model(DEFAULT_DIARIZER_MODEL)["filename"])
+    return keep
+
+
+def _detect_unused_local_ai_models(
+    config: ConfigManager,
+) -> tuple[Path, list[Path], int, bool]:
+    """Return ``(models_dir, unused_files, total_bytes, active_models_ready)``."""
+    from app.core.local_ai_config import (
+        DEFAULT_STT_MODEL,
+        DEFAULT_SUMMARY_MODEL,
+        default_models_dir,
+    )
+    from app.core.model_registry import get_model, normalize_model_id
+    from app.core.model_store import find_unused_models, resolve_model_file
+
+    models_dir = default_models_dir()
+    custom_store = (config.get("local_ai.model_store") or "").strip()
+    auto_stt = config.get_bool("local_ai.auto_transcribe", default=False)
+    auto_sum = auto_stt and config.get_bool("local_ai.auto_summarize", default=False)
+    stt_id = normalize_model_id(config.get("local_ai.stt_model") or DEFAULT_STT_MODEL)
+    sum_id = normalize_model_id(
+        config.get("local_ai.summary_model") or DEFAULT_SUMMARY_MODEL
+    )
+    stt_spec = get_model(stt_id)
+    sum_spec = get_model(sum_id)
+
+    unused = find_unused_models(
+        models_dir,
+        active_filenames=_active_model_filenames(config),
+    )
+    total_bytes = sum(p.stat().st_size for p in unused if p.is_file())
+
+    stt_ready = (
+        resolve_model_file(
+            filename=stt_spec["filename"],
+            expected_size=int(stt_spec.get("size") or 0),
+            expected_sha256=str(stt_spec.get("sha256") or ""),
+            models_dir=models_dir,
+            custom_store=custom_store or None,
+        )
+        is not None
+    )
+    sum_ready = (
+        resolve_model_file(
+            filename=sum_spec["filename"],
+            expected_size=int(sum_spec.get("size") or 0),
+            expected_sha256=str(sum_spec.get("sha256") or ""),
+            models_dir=models_dir,
+            custom_store=custom_store or None,
+        )
+        is not None
+    )
+    active_ready = (not auto_stt or stt_ready) and (not auto_sum or sum_ready)
+    return models_dir, unused, total_bytes, active_ready
+
+
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    for child in path.rglob("*"):
+        if child.is_file():
+            try:
+                total += child.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _prompt_and_purge_legacy_llama_runtime(config: ConfigManager) -> int:
+    """Interactively confirm and delete leftover ``<app_data>/runtimes/llama``."""
+    if config.get_bool("product.dev_mode", default=False):
+        console.print(
+            "[dim]Dev mode enabled: keeping legacy runtimes/llama directory.[/dim]"
+        )
+        return 0
+    import shutil
+
+    from app.core.local_ai_config import default_local_ai_root_dir, format_byte_size
+    from app.core.runtime_manager import find_legacy_llama_runtime_dir
+
+    legacy_dir = find_legacy_llama_runtime_dir(default_local_ai_root_dir())
+    if legacy_dir is None:
+        return 0
+    size_bytes = _dir_size_bytes(legacy_dir)
+    answer = confirm(
+        f"Remove unused legacy llama.cpp directory {legacy_dir} "
+        f"({format_byte_size(size_bytes)})?",
+        default=True,
+    )
+    if answer is not True:
+        console.print("[dim]Kept legacy runtimes/llama directory.[/dim]")
+        return 0
+    shutil.rmtree(legacy_dir, ignore_errors=True)
+    console.print(
+        f"[green]✓[/green] Removed legacy runtimes/llama directory "
+        f"({format_byte_size(size_bytes)} reclaimed)"
+    )
+    return size_bytes
+
+
+def _prompt_and_purge_unused_models(config: ConfigManager) -> int:
+    """Interactively confirm (Y/n) and delete unused weights from Alchemux models dir."""
+    if config.get_bool("product.dev_mode", default=False):
+        console.print("[dim]Dev mode enabled: skipping unused model purge.[/dim]")
+        return 0
+    from app.core.local_ai_config import format_byte_size
+    from app.core.model_store import purge_unused_models
+
+    models_dir, unused, total_bytes, active_ready = _detect_unused_local_ai_models(
+        config
+    )
+    if not unused:
+        return 0
+
+    if not active_ready:
+        console.print(
+            "[yellow]![/yellow]  Selected active model(s) are not yet downloaded."
+        )
+    console.print(f"[bold]Unused model file(s) in {models_dir}:[/bold]")
+    for path in unused:
+        size_label = format_byte_size(path.stat().st_size)
+        console.print(f"  [dim]-[/dim] {path.name} ({size_label})")
+    answer = confirm(
+        f"Remove {len(unused)} unused model file(s) "
+        f"({format_byte_size(total_bytes)})?",
+        default=True,
+    )
+    if answer is not True:
+        console.print("[dim]Kept unused model file(s).[/dim]")
+        return 0
+    deleted, reclaimed = purge_unused_models(unused, allowed_root=models_dir)
+    if deleted:
+        console.print(
+            f"[green]✓[/green] Removed {len(deleted)} unused model file(s) "
+            f"({format_byte_size(reclaimed)} reclaimed)"
+        )
+    return len(deleted)
 
 
 def doctor(
@@ -225,6 +484,12 @@ def doctor(
 
     console.print(Panel("[bold]Configuration Diagnostics[/bold]", border_style="cyan"))
     console.print()
+
+    from app.core.summary_prompt import restore_summary_prompt
+
+    restored_prompt = restore_summary_prompt(config)
+    if restored_prompt is not None:
+        console.print(f"[green]✓[/green] Restored summary prompt: {restored_prompt}")
 
     # Check config directory
     config_dir = config.env_path.parent
@@ -355,26 +620,446 @@ def doctor(
         if cmd:
             console.print(f"[dim]  Install: {cmd}[/dim]")
         console.print(f"[dim]  Guide: {INSTALL_FFMPEG_URL}[/dim]")
+    else:
+        from app.utils.deps import check_ffmpeg_version_advisory
+
+        ffmpeg_advisory = check_ffmpeg_version_advisory()
+        if ffmpeg_advisory:
+            console.print(f"[yellow]![/yellow] {ffmpeg_advisory}")
+
+    unused_models: list[Path] = []
+    unused_bytes = 0
+    legacy_llama_dir: Optional[Path] = None
+    dev_mode = config.get_bool("product.dev_mode", default=False)
+    console.print()
+    console.print("[bold]Local AI[/bold]")
+    try:
+        from app.core.hardware import (
+            format_hardware_line,
+            pick_tier,
+            probe_hardware_preinstall,
+        )
+        from app.core.local_ai_config import (
+            DEFAULT_DIARIZER_MODEL,
+            DEFAULT_HARDWARE,
+            DEFAULT_SPEAKER_MODE,
+            DEFAULT_STT_MODEL,
+            DEFAULT_SUMMARY_MODEL,
+            DEFAULT_VAD_MODEL,
+            default_local_ai_root_dir,
+            default_models_dir,
+            default_runtimes_dir,
+            format_byte_size,
+            resolved_model_store,
+        )
+        from app.core.model_registry import (
+            get_model,
+            is_30b_stt_model,
+            normalize_model_id,
+        )
+        from app.core.model_store import find_unused_models, resolve_model_file
+        from app.core.runtime_manager import (
+            INSTALL_LLAMA_URL,
+            describe_runtime_status,
+            detect_llama_install_command,
+            detect_llama_upgrade_command,
+            find_bundled_silero_vad,
+            find_legacy_llama_runtime_dir,
+            preferred_backend_for_hardware,
+        )
+
+        rt_root = default_local_ai_root_dir()
+        models_dir = default_models_dir()
+        custom_store = (config.get("local_ai.model_store") or "").strip()
+        auto_stt = config.get_bool("local_ai.auto_transcribe", default=False)
+        auto_sum = auto_stt and config.get_bool(
+            "local_ai.auto_summarize", default=False
+        )
+        diarize = config.get_bool("local_ai.diarize", default=True)
+        speaker_mode = config.get("local_ai.speaker_mode") or DEFAULT_SPEAKER_MODE
+        hw_pref = config.get("local_ai.hardware") or DEFAULT_HARDWARE
+        raw_stt_id = config.get("local_ai.stt_model") or DEFAULT_STT_MODEL
+        stt_id = normalize_model_id(raw_stt_id)
+        raw_sum_id = config.get("local_ai.summary_model") or DEFAULT_SUMMARY_MODEL
+        sum_id = normalize_model_id(raw_sum_id)
+        hw = probe_hardware_preinstall(hw_pref)
+        backend = preferred_backend_for_hardware(hw.backend)
+        spec_30b = get_model("nemotron-3.5-transcribe-30b")
+        tier = pick_tier(
+            hw,
+            decoder_bytes=int(spec_30b.get("size") or 0),
+            encoder_bytes=sum(
+                int(sc.get("size") or 0) for sc in spec_30b.get("sidecars") or []
+            ),
+        )
+
+        console.print(
+            f"[green]>[/green] hardware: {format_hardware_line(hw)} (tier {tier})"
+        )
+        if is_30b_stt_model(stt_id) and hw_pref != "cpu" and tier == "C_small_pair":
+            console.print(
+                "[yellow]![/yellow] 30B model does not fit detected hardware "
+                "(never auto-degrades to CPU). Switch to `nemotron-3.5-asr-0.6b` "
+                'or set `local_ai.hardware = "cpu"`.'
+            )
+        console.print(
+            f"[green]>[/green] automatic transcription: {'on' if auto_stt else 'off'}"
+        )
+        console.print(
+            f"[green]>[/green] automatic summarization: {'on' if auto_sum else 'off'}"
+        )
+        console.print(
+            f"[green]>[/green] diarization: {'on' if diarize else 'off'} ({speaker_mode})"
+        )
+        console.print(
+            f"[green]>[/green] language: {config.get('local_ai.language') or 'auto'}"
+        )
+        console.print(f"[green]>[/green] model store: {resolved_model_store(config)}")
+        console.print(f"[green]>[/green] runtime store: {default_runtimes_dir()}")
+        console.print(f"[green]>[/green] preferred backend: {backend}")
+        console.print(f"[green]>[/green] dev mode: {'on' if dev_mode else 'off'}")
+
+        if raw_stt_id != stt_id:
+            console.print(
+                f"[yellow]![/yellow] STT model '{raw_stt_id}' is retired; "
+                f"resolving to '{stt_id}'"
+            )
+            issues.append(
+                (
+                    "legacy_stt_model",
+                    f"STT model '{raw_stt_id}' retired (update config.toml to '{stt_id}')",
+                )
+            )
+            repair_options.append(
+                (
+                    "migrate_stt_model",
+                    f"Update config.toml stt_model from {raw_stt_id} to {stt_id}",
+                )
+            )
+
+        if raw_sum_id != sum_id:
+            console.print(
+                f"[yellow]![/yellow] summary model '{raw_sum_id}' is retired; "
+                f"resolving to '{sum_id}'"
+            )
+            issues.append(
+                (
+                    "legacy_summary_model",
+                    f"summary model '{raw_sum_id}' retired (update config.toml to '{sum_id}')",
+                )
+            )
+            repair_options.append(
+                (
+                    "migrate_summary_model",
+                    f"Update config.toml summary_model from {raw_sum_id} to {sum_id}",
+                )
+            )
+
+        audiocpp_st = describe_runtime_status(rt_root, "audiocpp", backend=backend)
+        llama_st = describe_runtime_status(rt_root, "llama", backend=backend)
+        needs_local_ai_repair = False
+
+        if audiocpp_st.binary:
+            console.print(
+                f"[green]>[/green] audio.cpp runtime: {audiocpp_st.binary} "
+                f"({audiocpp_st.backend}, {audiocpp_st.source})"
+            )
+            if audiocpp_st.outdated:
+                console.print(f"[yellow]![/yellow] {audiocpp_st.detail}")
+                issues.append(("audiocpp_runtime_outdated", audiocpp_st.detail))
+                repair_options.append(
+                    (
+                        "upgrade_audiocpp_runtime",
+                        f"Upgrade audio.cpp runtime to pinned {audiocpp_st.version}",
+                    )
+                )
+        else:
+            console.print(
+                f"[yellow]![/yellow] audio.cpp runtime missing ({audiocpp_st.target})"
+            )
+            if audiocpp_st.detail:
+                console.print(f"[dim]  {audiocpp_st.detail}[/dim]")
+            if auto_stt:
+                issues.append(("audiocpp_runtime_missing", "audio.cpp runtime missing"))
+                needs_local_ai_repair = True
+
+        if llama_st.binary and llama_st.compatible:
+            console.print(
+                f"[green]>[/green] llama-cli: {llama_st.binary} ({llama_st.source})"
+            )
+        elif llama_st.source == "incompatible":
+            upgrade_cmd = detect_llama_upgrade_command()
+            marker = "[red]x[/red]" if auto_sum else "[yellow]![/yellow]"
+            console.print(f"{marker} llama-cli incompatible: {llama_st.binary}")
+            if llama_st.detail:
+                console.print(f"[dim]  {llama_st.detail}[/dim]")
+            console.print(
+                f"[dim]  Upgrade: {upgrade_cmd} (or {INSTALL_LLAMA_URL})[/dim]"
+            )
+            if auto_sum:
+                issues.append(
+                    (
+                        "llama_cli_incompatible",
+                        f"llama-cli missing required flags — run `{upgrade_cmd}` "
+                        f"(or visit {INSTALL_LLAMA_URL})",
+                    )
+                )
+        elif llama_st.source == "invalid-override":
+            marker = "[red]x[/red]" if auto_sum else "[yellow]![/yellow]"
+            console.print(f"{marker} ALCHEMUX_LLAMA_BIN override invalid")
+            if llama_st.detail:
+                console.print(f"[dim]  {llama_st.detail}[/dim]")
+            if auto_sum:
+                issues.append(
+                    (
+                        "llama_cli_invalid_override",
+                        llama_st.detail
+                        or "ALCHEMUX_LLAMA_BIN points to a missing or non-executable file",
+                    )
+                )
+        else:
+            install_cmd = detect_llama_install_command()
+            if auto_sum:
+                console.print(
+                    "[red]x[/red] llama-cli not found on PATH "
+                    "(required for automatic summarization)"
+                )
+                console.print(f"[dim]  Install: {install_cmd}[/dim]")
+                console.print(
+                    f"[dim]  Guide: {INSTALL_LLAMA_URL} (or set ALCHEMUX_LLAMA_BIN)[/dim]"
+                )
+                issues.append(
+                    (
+                        "llama_cli_missing",
+                        f"llama-cli not found on PATH — run `{install_cmd}` "
+                        f"(or visit {INSTALL_LLAMA_URL})",
+                    )
+                )
+            else:
+                console.print(
+                    "[dim]-[/dim] llama-cli not found on PATH "
+                    "(optional; needed only for summarization)"
+                )
+                console.print(
+                    f"[dim]  Install: {install_cmd} (or {INSTALL_LLAMA_URL})[/dim]"
+                )
+
+        legacy_llama_dir = find_legacy_llama_runtime_dir(rt_root)
+        if legacy_llama_dir is not None:
+            legacy_bytes = _dir_size_bytes(legacy_llama_dir)
+            console.print(
+                f"[yellow]![/yellow] unused legacy llama.cpp runtime: {legacy_llama_dir} "
+                f"({format_byte_size(legacy_bytes)} reclaimable)"
+            )
+            if dev_mode:
+                console.print(
+                    "[dim]  (Dev mode is on; legacy runtime purge is disabled.)[/dim]"
+                )
+            else:
+                repair_options.append(
+                    (
+                        "purge_legacy_llama_runtime",
+                        f"Remove unused legacy runtimes/llama ({format_byte_size(legacy_bytes)})",
+                    )
+                )
+
+        stt_spec = get_model(stt_id)
+        stt_file = resolve_model_file(
+            filename=stt_spec["filename"],
+            expected_size=int(stt_spec.get("size") or 0),
+            expected_sha256=str(stt_spec.get("sha256") or ""),
+            models_dir=models_dir,
+            custom_store=custom_store or None,
+        )
+        missing_sidecars = [
+            sc["filename"]
+            for sc in stt_spec.get("sidecars") or []
+            if resolve_model_file(
+                filename=sc["filename"],
+                expected_size=int(sc.get("size") or 0),
+                expected_sha256=str(sc.get("sha256") or ""),
+                models_dir=models_dir,
+                custom_store=custom_store or None,
+            )
+            is None
+        ]
+        if stt_file and not missing_sidecars:
+            console.print(f"[green]>[/green] STT model ({stt_id}): ready ({stt_file})")
+        elif stt_file and missing_sidecars:
+            console.print(
+                f"[yellow]![/yellow] STT model ({stt_id}): missing encoder sidecar "
+                f"({', '.join(missing_sidecars)})"
+            )
+            if auto_stt:
+                issues.append(
+                    (
+                        "stt_sidecar_missing",
+                        f"STT encoder sidecar missing ({', '.join(missing_sidecars)})",
+                    )
+                )
+                needs_local_ai_repair = True
+        else:
+            console.print(f"[yellow]![/yellow] STT model ({stt_id}): missing")
+            if auto_stt:
+                issues.append(("stt_model_missing", f"STT model missing ({stt_id})"))
+                needs_local_ai_repair = True
+
+        if diarize and not is_30b_stt_model(stt_id):
+            diar_spec = get_model(DEFAULT_DIARIZER_MODEL)
+            diar_file = resolve_model_file(
+                filename=diar_spec["filename"],
+                expected_size=int(diar_spec.get("size") or 0),
+                expected_sha256=str(diar_spec.get("sha256") or ""),
+                models_dir=models_dir,
+                custom_store=custom_store or None,
+            )
+            if diar_file:
+                console.print(f"[green]>[/green] diarizer: ready ({diar_file})")
+            else:
+                console.print("[yellow]![/yellow] diarization on, diarizer missing")
+                if auto_stt:
+                    issues.append(
+                        ("diarizer_missing", "diarization on, diarizer missing")
+                    )
+                    needs_local_ai_repair = True
+
+        vad_spec = get_model(DEFAULT_VAD_MODEL)
+        vad_bundled = (
+            find_bundled_silero_vad(audiocpp_st.binary) if audiocpp_st.binary else None
+        )
+        vad_file = vad_bundled or resolve_model_file(
+            filename=vad_spec["filename"],
+            expected_size=int(vad_spec.get("size") or 0),
+            expected_sha256=str(vad_spec.get("sha256") or ""),
+            models_dir=models_dir,
+            custom_store=custom_store or None,
+        )
+        if vad_file:
+            console.print(f"[green]>[/green] Silero VAD: ready ({vad_file})")
+        else:
+            console.print("[yellow]![/yellow] Silero VAD: missing")
+            if auto_stt:
+                issues.append(("vad_model_missing", "Silero VAD asset missing"))
+                needs_local_ai_repair = True
+
+        sum_spec = get_model(sum_id)
+        sum_file = resolve_model_file(
+            filename=sum_spec["filename"],
+            expected_size=int(sum_spec.get("size") or 0),
+            expected_sha256=str(sum_spec.get("sha256") or ""),
+            models_dir=models_dir,
+            custom_store=custom_store or None,
+        )
+        if sum_file:
+            console.print(
+                f"[green]>[/green] summary model ({sum_id}): ready ({sum_file})"
+            )
+        else:
+            console.print(f"[yellow]![/yellow] summary model ({sum_id}): missing")
+            if auto_sum:
+                issues.append(
+                    ("summary_model_missing", f"summary model missing ({sum_id})")
+                )
+                needs_local_ai_repair = True
+
+        if needs_local_ai_repair:
+            repair_options.append(
+                ("repair_local_ai", "Download missing audio.cpp runtime and models")
+            )
+
+        unused_models = find_unused_models(
+            models_dir,
+            active_filenames=_active_model_filenames(config),
+        )
+        if unused_models:
+            unused_bytes = sum(p.stat().st_size for p in unused_models if p.is_file())
+            console.print(
+                f"[yellow]![/yellow] unused models in {models_dir}: "
+                f"{len(unused_models)} file(s), "
+                f"{format_byte_size(unused_bytes)} reclaimable"
+            )
+            for unused_path in unused_models:
+                size_str = format_byte_size(unused_path.stat().st_size)
+                console.print(f"[dim]  - {unused_path.name} ({size_str})[/dim]")
+            if custom_store:
+                console.print(
+                    "[dim]  (Custom external model_store is never modified.)[/dim]"
+                )
+            if dev_mode:
+                console.print(
+                    "[dim]  (Dev mode is on; unused model purge is disabled.)[/dim]"
+                )
+            else:
+                repair_options.append(
+                    (
+                        "purge_unused_models",
+                        f"Remove {len(unused_models)} unused model file(s) "
+                        f"({format_byte_size(unused_bytes)})",
+                    )
+                )
+    except Exception as exc:
+        console.print(f"[yellow]![/yellow] Local AI status unavailable: {exc}")
 
     # Summary
     console.print()
+    import sys
+
+    interactive = (
+        hasattr(sys.stdin, "isatty")
+        and sys.stdin.isatty()
+        and hasattr(sys.stdout, "isatty")
+        and sys.stdout.isatty()
+    )
     if issues:
         console.print(f"[bold yellow]Found {len(issues)} issue(s):[/bold yellow]")
         for issue_id, issue_msg in issues:
             console.print(f"  [yellow]-[/yellow] {issue_msg}")
 
-        # Offer repair menu (PRD7 FR-4)
+        # Offer repair menu (PRD7 FR-4) — interactive TTY only so non-TTY runs
+        # never auto-confirm downloads or mutating repairs.
         console.print()
         if repair_options:
-            repair_now = confirm("Repair issues now?", default=True)
-            if repair_now:
-                _run_repair_menu(config, repair_options, issues)
+            if interactive:
+                repair_now = confirm("Repair issues now?", default=True)
+                if repair_now is True:
+                    _run_repair_menu(config, repair_options, issues)
+            else:
+                console.print(
+                    "[dim]Non-interactive terminal: skipping repair prompt. "
+                    "Run `alchemux doctor` in an interactive terminal to apply repairs.[/dim]"
+                )
         else:
             console.print(
                 "[dim]No automatic repairs available. Please fix issues manually.[/dim]"
             )
     else:
         console.print("[bold green]All checks passed![/bold green]")
+        if legacy_llama_dir is not None:
+            console.print()
+            if dev_mode:
+                console.print(
+                    "[dim]Dev mode is on: keeping legacy runtimes/llama directory.[/dim]"
+                )
+            elif interactive:
+                _prompt_and_purge_legacy_llama_runtime(config)
+            else:
+                console.print(
+                    "[dim]Non-interactive terminal: skipping legacy runtimes/llama purge. "
+                    "Run `alchemux doctor` in an interactive terminal to remove it.[/dim]"
+                )
+        if unused_models:
+            console.print()
+            if dev_mode:
+                console.print(
+                    "[dim]Dev mode is on: keeping unused model file(s).[/dim]"
+                )
+            elif interactive:
+                _prompt_and_purge_unused_models(config)
+            else:
+                console.print(
+                    "[dim]Non-interactive terminal: skipping unused model purge. "
+                    "Run `alchemux doctor` in an interactive terminal to remove unused models.[/dim]"
+                )
 
     console.print()
     console.print("If you need to report a problem, run [cyan]alchemux debug[/cyan].")

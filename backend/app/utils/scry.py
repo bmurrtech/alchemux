@@ -234,27 +234,19 @@ def _has_cover_art(streams: Sequence[Mapping[str, Any]]) -> bool:
 def discover_companions(media_path: PathLike) -> dict[str, Optional[str]]:
     """Return paths to companion / yt-dlp sidecars when present beside the seal."""
     path = Path(media_path)
-    stem = path.with_suffix("")
     parent = path.parent
-    info_md = stem.with_suffix(".info.md")
-    info_txt = stem.with_suffix(".info.txt")
-    # Title-folder layout sometimes places companions as sibling with same stem name.
-    alt_md = parent / f"{path.stem}.info.md"
-    alt_txt = parent / f"{path.stem}.info.txt"
-    info_json = stem.with_suffix(".info.json")
-    alt_json = parent / f"{path.stem}.info.json"
+    base_stem = path.stem
+    info_md = parent / f"{base_stem}.info.md"
+    info_txt = parent / f"{base_stem}.info.txt"
+    info_json = parent / f"{base_stem}.info.json"
 
     companion: Optional[str] = None
-    for candidate in (info_md, alt_md, info_txt, alt_txt):
+    for candidate in (info_md, info_txt):
         if candidate.is_file():
             companion = str(candidate)
             break
 
-    ytdlp: Optional[str] = None
-    for candidate in (info_json, alt_json):
-        if candidate.is_file():
-            ytdlp = str(candidate)
-            break
+    ytdlp: Optional[str] = str(info_json) if info_json.is_file() else None
 
     return {"companion_info": companion, "ytdlp_info_json": ytdlp}
 

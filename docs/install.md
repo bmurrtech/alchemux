@@ -8,6 +8,7 @@ This guide covers installing and running Alchemux using **uv** (recommended) or 
 - **uv**: [Astral’s uv](https://docs.astral.sh/uv/) — install once (see below)
 - **FFmpeg**: **Required.** Alchemux needs `ffmpeg` and `ffprobe` on your system PATH for media conversion. There is no bundled FFmpeg; you must install it for your OS.
 - **Deno** (recommended for YouTube): current yt-dlp solves YouTube JS challenges with a runtime on PATH. Deno 2.3+ is the default; Node 22+ also works.
+- **llama.cpp** (optional, summarization only): install `llama-cli` on PATH (`brew install llama.cpp`, `winget install ggml.llamacpp`, or [llama.app](https://llama.app/)) if you enable local transcript summarization. Alchemux does not download or manage `llama.cpp`.
 
 ---
 
@@ -149,6 +150,12 @@ amx "https://…"         # same CLI, shorter name
 uv tool upgrade alchemux
 ```
 
+### Upgrading & transitioning models
+
+- Upgrading the CLI (`uv tool upgrade alchemux`) never silently swaps downloaded runtimes or model weights behind your back.
+- When a future release pins a newer runtime or recommends newer/better default models, run `alchemux doctor` (for guided runtime upgrades, retired-model config migration, and optional cleanup of unused weights — skipped when `product.dev_mode = true`) or re-run `alchemux setup` / `alchemux config` to switch models.
+- Downloads are **idempotent**: verified runtimes and models already on disk (matching filename, byte size, and SHA-256) are reused without re-downloading.
+
 ### Uninstall
 
 ```bash
@@ -279,6 +286,15 @@ uv pip install -r backend/requirements.txt --upgrade
 # or from repo root with editable install:
 uv pip install -e .
 ```
+
+### Local AI (optional, on-device STT & summary)
+
+- Local transcription (`audio.cpp` with Silero VAD and optional Nemotron 3 Diarization) and summarization (`llama.cpp` via system `llama-cli`) are **opt-in** and require no Hugging Face token, Ollama, or local inference server.
+- Enable via `alchemux setup` or `alchemux config`, confirm downloads when prompted, and verify readiness with `alchemux doctor`.
+- Default model weights and the managed `audio.cpp` runtime live in your OS Alchemux application directory (`~/Library/Application Support/Alchemux/{models,runtimes}` on macOS, `${XDG_CONFIG_HOME:-~/.config}/alchemux/{models,runtimes}` on Linux, `%APPDATA%\Alchemux\{models,runtimes}` on Windows).
+- `--no-config` skips local AI completely and downloads no models or runtimes.
+- Managed `audio.cpp` `v0.9.9` archives are pinned for macOS arm64 Metal, macOS x64 CPU, Ubuntu x64 CPU/CUDA, and Windows x64 CPU/CUDA. On Linux arm64 and Windows arm64, local STT reports unavailable (media seals still succeed). Dev override: `ALCHEMUX_AUDIOCPP_BIN=/path/to/audiocpp_cli` (unsupported).
+- `llama.cpp` (`llama-cli`) is an optional **system prerequisite** on PATH (not downloaded or managed by Alchemux). Install via [llama.app](https://llama.app/), `brew install llama.cpp`, or `winget install ggml.llamacpp`; `alchemux doctor` verifies required flags (`--jinja`, `--reasoning`) and flags any unused legacy `runtimes/llama/` directory for optional TTY cleanup (skipped when `product.dev_mode = true`). Dev override: `ALCHEMUX_LLAMA_BIN=/path/to/llama-cli` (unsupported).
 
 ---
 

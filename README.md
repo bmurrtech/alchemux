@@ -2,7 +2,7 @@
 
 # Alchemux
 
-**Magically intuitive CLI for yt-dlp & FFmpeg** — download, convert, and optionally upload to **S3** or **GCP**.
+**Magically intuitive, AI-agent-friendly CLI media tool in your terminal.** Download, convert, transcribe, and caption media all on your machine. Or let your AI agent do it all!
 
 *Interactive terminal alchemy for YouTube and 1,000+ media sources.*
 
@@ -26,40 +26,73 @@
 
 </div>
 
+> [!TIP]
+> **Equip your AI agent with Alchemux.** Copy the prompt below and paste it to Hermes, OpenClaw, GrokBot, Claude Code, Codex, or any other agent.
+>
+> ```text
+> Read and follow the Alchemux agent instructions at:
+> https://github.com/bmurrtech/alchemux/blob/main/backend/AGENTS.md
+>
+> Use those instructions to check or install Alchemux, run non-interactive amx commands, and map my requests to the right flags. Prefer defaults for setup.
+> ```
+
 ## About
 
-Alchemux is a **terminal-first** media CLI built on [yt-dlp](https://github.com/yt-dlp/yt-dlp) and **system FFmpeg**. It wraps complex download and conversion workflows in an interactive wizard, batch mode, optional cloud upload, and arcane (or plain) terminal output.
+Alchemux is a **terminal-first** AI-agent-friendly CLI media conversion tool built on [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg. It wraps download and conversion in an interactive wizard, batch mode, optional cloud upload, and plain (or arcane!) terminal output. Optional local AI transcribes audio, labels speakers, writes SRT/VTT captions, and can summarize the transcript on device.
 
-- **Distribution**: [PyPI](https://pypi.org/project/alchemux/) — install with [uv](https://docs.astral.sh/uv/) (`uv tool install` / `uvx`)
+- **Distribution**: [PyPI](https://pypi.org/project/alchemux/). Install with [uv](https://docs.astral.sh/uv/) (`uv tool install` / `uvx`)
 - **Platforms**: macOS, Linux, Windows (shell + Python 3.12+)
-- **Config**: Per-user TOML via `alchemux setup` — no manual file editing required
-- **Status**: Pre-release — bugs and limitations are expected; see [docs/known-issues.md](docs/known-issues.md)
+- **Config**: Per-user TOML via `alchemux setup`. No manual file editing required
+- **Status**: Pre-release. Bugs and limitations are expected; see [docs/known-issues.md](docs/known-issues.md)
+
+### Why Use Alchemux?
+
+- **Cost savings**: Download, convert, transcribe, caption, and optionally summarize on your machine instead of paying per-minute cloud media or speech APIs.
+- **Token savings**: Avoid wasting AI tokens on MCPs! A CLI-native tool is optimized for AI and lets an agent run one low-cost command. That avoids loading an MCP server and its tool schema on every turn.
+- **No third-party APIs required**: Local transcription, diarization, and summarization run with `audio.cpp`, optional system `llama.cpp`, and NVIDIA Nemotron models. No Hugging Face token, Ollama, or hosted speech API is necessary.
+- **Privacy and local compute**: Media, transcripts, captions, and summaries stay on disk. Optional S3 or GCP upload happens if you configure it.
+- **One tool for humans and agents**: Interactive, inutitive wizard for everyday use; non-TTY CLI and instruction for AI.
+- **Captions and archive-ready audio**: Successful transcription writes SRT and VTT. Default audio output is 16 kHz mono FLAC, which local STT expects.
 
 ## Features
 
-- 🎵 **Download & Convert Media**: Extract audio or video from YouTube, Facebook, and other [yt-dlp supported sources](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
-- 🧙‍♂️ **Interactive Simplicity**: Delightfully easy terminal UI—just run and follow prompts; configure everything in seconds (including cloud storage and presets) interactively
-- 📋 **Batch Processing**: Process many URLs from a YouTube playlist, TXT/CSV files, or pasted lists of URLs with automatic rate-limit mitigation logic built-in. See [commands.md](docs/commands.md) for batch mode details
+- 🎵 **Download & Convert Media**: Extract audio or video from YouTube, Facebook, podcasts, and other [yt-dlp supported sources](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
+- 🧠 **Local AI Transcription**: On-device transcription, speaker diarization, and optional summarization. No cloud speech API required
+- 💬 **Generate Captions**: Automatic SRT and VTT files with timed segment captions for video subtitles
+- 🧙‍♂️ **Interactive Simplicity for Humans**: Run the CLI and follow prompts. Configure formats, cloud storage, and presets in the terminal.
+- ✨ **Arcane Interface**: Optional stylized output (or change to technical terms).
+- 🤖 **CLI Built for AI Agents**: CLI guidance for agents like [OpenClaw](https://openclaw.ai), [Hermes](https://github.com/NousResearch/hermes-agent), [Agent Zero](https://github.com/agent0ai/agent-zero), and Claude Code Skills. See [backend/AGENTS.md](backend/AGENTS.md)
+- 📋 **Batch Processing**: Process many URLs from a YouTube playlist, TXT/CSV files, or pasted lists of URLs with automatic rate-limit mitigation. See [commands.md](docs/commands.md) for batch mode details
 - 🏷️ **Metadata Embedding**: Automatically embeds source URLs and metadata into media files
 - ☁️ **Cloud Storage**: Upload media to **S3** and **GCP buckets** after interactive setup ([commands.md](docs/commands.md))
 - 🎚️ **Multiple Formats**: Audio (MP3, AAC, FLAC, Opus, WAV, etc.) and video (MP4, MKV, WebM, etc.)
-- 🤖 **AI Agent Support**: CLI guidance for agents like [OpenClaw](https://openclaw.ai), [Agent Zero](https://github.com/agent0ai/agent-zero), and Claude Skills — see [backend/AGENTS.md](backend/AGENTS.md)
-- 🛠️ **`config` Command**: Interactive wizard for formats, cloud credentials, download folder, batch defaults, and more
-- 🩺 **`doctor` Command**: Diagnose cloud misconfigurations, missing FFmpeg, permissions, and common failures
-- 🧾 **`debug` Command**: Collect a local allowlisted report bundle and print GitHub issue steps — see [docs/debug.md](docs/debug.md)
-- ⟁ **`scry` / `inspect`**: Inspect a sealed media file (ffprobe + embedded tags + Metadata Health); see [commands.md](docs/commands.md)
-- ✨ **Arcane Interface**: Optional stylized output (disable with `arcane_terms = "false"` or during setup)
-- 🔄 **`update` Command**: Refresh the bundled yt-dlp dependency from the community release channel
+- 🎧 **Local media and FLAC**: Convert existing audio or video to AI-optimized 16 kHz mono `.flac`, plus other formats. The original file is left unchanged
 
-Full command reference: [docs/commands.md](docs/commands.md).
+## Commands
+
+Digest of the main commands. Full reference: [docs/commands.md](docs/commands.md).
+
+After install, `alchemux` and `amx` are interchangeable. This table uses `amx`.
+
+| Command | What it does |
+|---------|--------------|
+| `amx` | Download or convert a URL or local media file. Use `--transcribe` to run local speech-to-text |
+| `amx setup` | First-run wizard for paths, formats, local AI, and cloud |
+| `amx config` | Interactive wizard for formats, cloud credentials, download folder, batch defaults, and more |
+| `amx doctor` | Diagnose cloud misconfigurations, missing FFmpeg, permissions, and common failures |
+| `amx debug` | Collect a local allowlisted report bundle and print GitHub issue steps. See [docs/debug.md](docs/debug.md) |
+| `amx batch` | Process many URLs from a playlist, TXT/CSV file, or pasted list |
+| `amx scry` / `inspect` | Inspect a sealed media file (ffprobe, embedded tags, and Metadata Health) |
+| `amx update` | Refresh the bundled yt-dlp dependency from the community release channel |
 
 ## Quick Start
 
 ### Prerequisites
 
 - **Shell**: Terminal (macOS/Linux) or PowerShell (Windows)
-- **uv**: [Astral’s uv](https://docs.astral.sh/uv/) — one-time install below
-- **FFmpeg**: Required (`ffmpeg` + `ffprobe` on PATH) — [docs/install.md § Install FFmpeg](docs/install.md#2-install-ffmpeg-required)
+- **uv**: [Astral’s uv](https://docs.astral.sh/uv/). One-time install below
+- **FFmpeg**: Required (`ffmpeg` + `ffprobe` on PATH). [docs/install.md § Install FFmpeg](docs/install.md#2-install-ffmpeg-required)
+- **llama.cpp**: Optional. Needed only for transcript summarization. Minimum 16 GB RAM recommended. Install `llama-cli` on PATH (see [llama.app](https://llama.app/), `brew install llama.cpp`, or `winget install ggml.llamacpp`); Alchemux does not download or bundle `llama.cpp`
 
 ### Install from PyPI (recommended)
 
@@ -80,6 +113,24 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 ```
 
 Verify: `uv --version`
+
+#### Optional: llama.cpp (summarization only)
+
+Local summarization uses your own **`llama-cli`** installation on `PATH` (like FFmpeg). Alchemux does **not** download `llama.cpp`. You must manualy install it from [llama.app](https://llama.app/) or your package manager (`brew install llama.cpp` on macOS, `winget install ggml.llamacpp` on Windows):
+
+**macOS/Linux:**
+
+```bash
+curl -LsSf https://llama.app/install.sh | sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://llama.app/install.ps1 | iex
+```
+
+`audio.cpp` (for local speech-to-text, VAD, and diarization) remains Alchemux-managed.
 
 #### 2) Install as a persistent CLI tool
 
@@ -137,7 +188,7 @@ Alchemux is pre-release. Documented limitations, workarounds, and what to check 
 ## Troubleshooting
 
 ```bash
-alchemux -h
+amx -h
 amx -h         # available after `uv tool install alchemux`
 alchemux doctor
 alchemux debug
@@ -175,13 +226,16 @@ If Alchemux saves you time, consider:
 
 ## Acknowledgements
 
-- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** — core downloader
-- **[FFmpeg](https://ffmpeg.org/)** — audio/video conversion (system install)
-- **[uv](https://docs.astral.sh/uv/)** — install and run via `uv tool install` / `uvx`
-- **[prek](https://github.com/j178/prek)** — pre-commit hooks in CI and locally
-- **[PyPI](https://pypi.org/)** — package distribution
-- **[Typer](https://typer.tiangolo.com/)**, **[Rich](https://github.com/Textualize/rich)**, **[InquirerPy](https://github.com/kazhala/InquirerPy)** — CLI UX
-- **[pyperclip](https://github.com/pyperclip/pyperclip)**, **[mutagen](https://github.com/quodlibet/mutagen)**, **[python-dotenv](https://github.com/theskumar/python-dotenv)** — clipboard, metadata, env helpers
+- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)**: core downloader
+- **[FFmpeg](https://ffmpeg.org/)**: audio/video conversion (system install)
+- **[uv](https://docs.astral.sh/uv/)**: install and run via `uv tool install` / `uvx`
+- **[llama.cpp](https://github.com/ggml-org/llama.cpp/)**: LLM inference in C/C++
+- **[audio.cpp](https://github.com/0xShug0/audio.cpp)**: An all-in-one, pure C++ inference engine for audio models, powered by ggml. Supports TTS, STT, VAD, voice conversion, music generation, and more, with highly optimized performance. No Python dependency.
+- **[NVIDIA Nemotron models](https://developer.nvidia.com/topics/ai/nemotron#section-nvidia-nemotron-models)**: transcription, diarization, and summarization
+- **[prek](https://github.com/j178/prek)**: pre-commit hooks in CI and locally
+- **[PyPI](https://pypi.org/)**: package distribution
+- **[Typer](https://typer.tiangolo.com/)**, **[Rich](https://github.com/Textualize/rich)**, **[InquirerPy](https://github.com/kazhala/InquirerPy)**: CLI UX
+- **[pyperclip](https://github.com/pyperclip/pyperclip)**, **[mutagen](https://github.com/quodlibet/mutagen)**, **[python-dotenv](https://github.com/theskumar/python-dotenv)**: clipboard, metadata, env helpers
 
 ## License
 
@@ -199,7 +253,6 @@ This repository is licensed under the [GNU Affero General Public License v3.0 (A
 | Modify for own private use | ✅ | Obligations attach when you distribute or run modified code as a networked service for users. |
 | Share / distribute (unmodified) | ✅ | Include AGPL license and corresponding source (or compliant written offer). |
 | Distribute with modifications | ✅ | Modified source must be available under AGPL-3.0 to recipients. |
-| Provide as SaaS / network service | ✅ | Users interacting with your modified version over a network must be able to obtain complete corresponding source. |
 | Closed / proprietary redistribution | ❌ | Public distribution or SaaS without corresponding source under AGPL is not allowed. |
 | Restricting source access for users you serve | ❌ | Network users must be able to get complete corresponding source as AGPL defines. |
 | Sublicensing under more restrictive terms | ❌ | AGPL terms must flow through. |

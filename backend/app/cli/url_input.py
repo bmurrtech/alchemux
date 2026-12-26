@@ -27,21 +27,37 @@ except ImportError:
 
 
 # Override keys matching invoke() kwargs (storage: at most one of local, s3, gcp)
-OVERRIDE_KEYS = ("debug", "flac", "video", "local", "s3", "gcp", "verbose", "plain")
+OVERRIDE_KEYS = (
+    "debug",
+    "flac",
+    "video",
+    "local",
+    "s3",
+    "gcp",
+    "verbose",
+    "plain",
+    "transcribe",
+    "no_transcribe",
+    "no_summarize",
+    "overwrite",
+)
 STORAGE_KEYS = ("local", "s3", "gcp")
 
 # User-facing messages (PRD6)
 SETUP_REQUIRED_MSG = "It looks like Alchemux isn't set up yet. Run alchemux setup to accept the EULA and create your configuration."
 URL_INVALID_MSG = (
-    "That doesn't look like a URL. Paste a full link starting with https://"
+    "That doesn't look like a URL or an existing supported media file. "
+    "Paste a full link starting with https:// or a path to a local media file."
 )
 CANCEL_HINT_MSG = (
     'Canceled. Tip: You can also run alchemux -- "URL" if your link contains & or ?.'
 )
-CLIPBOARD_EMPTY_MSG = (
-    "Clipboard is empty. Copy a media URL first, or run alchemux to paste it manually."
+CLIPBOARD_EMPTY_MSG = "Clipboard is empty. Copy a media URL or file path first, or run alchemux to paste it manually."
+CLIPBOARD_NOT_URL_MSG = (
+    "Clipboard doesn't look like a URL or an existing supported media file. "
+    "Copy a link starting with https:// or a local media path.\n"
+    "Run alchemux to paste it manually."
 )
-CLIPBOARD_NOT_URL_MSG = "Clipboard doesn't look like a URL. Copy a link that starts with https://\nRun alchemux to paste it manually."
 CLIPBOARD_UNSUPPORTED_MSG = 'Clipboard unsupported. Retry with `alchemux` or `alchemux "https://your_URL_here"` instead.'
 NO_URL_NONINTERACTIVE_MSG = (
     "No URL provided. In non-interactive mode, pass a URL as an argument."
@@ -65,8 +81,25 @@ def validate_url_like(text: str) -> bool:
         return False
 
 
+def _is_valid_input_like(text: str) -> bool:
+    """True when ``text`` is a valid http(s) URL or an existing readable local media file."""
+    if validate_url_like(text):
+        return True
+    from app.core.local_media import is_existing_local_media_file
+
+    return is_existing_local_media_file(text)
+
+
 def domain_preview(url: str, max_path: int = 40) -> str:
     """Safe preview: domain + short path, no query string. Never log full URL."""
+    if not validate_url_like(url):
+        from pathlib import Path
+
+        try:
+            name = Path(url.strip()).expanduser().name
+            return name or "unknown"
+        except Exception:
+            return "unknown"
     try:
         parsed = urlparse(url.strip())
         netloc = parsed.netloc or ""
@@ -115,20 +148,24 @@ def _read_clipboard() -> Tuple[Optional[str], Optional[str]]:
 
 
 def _interactive_url_prompt() -> Optional[str]:
-    """InquirerPy text prompt for URL with validation and reprompt. Returns None on cancel."""
+    """InquirerPy text prompt for URL or local media path with validation. Returns None on cancel."""
     if inquirer is None:
         return None
+    from app.core.local_media import ACCEPTED_FORMATS_SHORT
+
     while True:
         try:
-            value = inquirer.text(message="Enter URL", default="").execute()
+            value = inquirer.text(
+                message="Enter URL or local media path", default=""
+            ).execute()
         except (KeyboardInterrupt, Exception):
             return None
         if value is None:
             return None
         s = (value or "").strip()
-        if validate_url_like(s):
+        if _is_valid_input_like(s):
             return s
-        typer.echo(URL_INVALID_MSG)
+        typer.echo(f"{URL_INVALID_MSG} Accepted formats: {ACCEPTED_FORMATS_SHORT}.")
 
 
 def _interactive_overrides_prompt() -> dict:
@@ -157,6 +194,19 @@ def _interactive_overrides_prompt() -> dict:
         ),
         Choice(
             "plain", name="--plain — Disable colors and animations (one-time override)"
+        ),
+        Choice("transcribe", name="--transcribe — Run local STT for this run"),
+        Choice(
+            "no_transcribe",
+            name="--no-transcribe — Skip local STT and summary for this run",
+        ),
+        Choice(
+            "no_summarize",
+            name="--no-summarize — Keep transcript and skip local summary",
+        ),
+        Choice(
+            "overwrite",
+            name="--overwrite — Overwrite existing output files without prompting",
         ),
     ]
 
@@ -195,7 +245,7 @@ def acquire_url(
     Returns (url, overrides_dict). overrides_dict has keys in OVERRIDE_KEYS with value True for selected.
     Raises typer.Exit on failure or cancel.
     """
-    if url_arg and validate_url_like(url_arg):
+    if url_arg and _is_valid_input_like(url_arg):
         return url_arg.strip(), {}
 
     if use_clipboard:
@@ -223,8 +273,12 @@ def acquire_url(
                     code="E-ENV-CLIPBOARD",
                 )
             )
-        if not validate_url_like(content):
-            typer.echo(CLIPBOARD_NOT_URL_MSG)
+        if not _is_valid_input_like(content):
+            from app.core.local_media import ACCEPTED_FORMATS_SHORT
+
+            typer.echo(
+                f"{CLIPBOARD_NOT_URL_MSG} Accepted local formats: {ACCEPTED_FORMATS_SHORT}."
+            )
             if is_tty:
                 if not _check_prerequisites():
                     typer.echo(SETUP_REQUIRED_MSG)
@@ -236,12 +290,13 @@ def acquire_url(
                 overrides = _interactive_overrides_prompt()
                 return url, overrides
             raise typer.Exit(1)
-        # Optional: domain preview and confirm "Use this URL? (Y/n)"
+        # Optional: preview and confirm
         if is_tty and inquirer:
             preview = domain_preview(content)
+            kind_label = "URL" if validate_url_like(content) else "local media file"
             try:
                 use_it = inquirer.confirm(
-                    message=f"Detected URL from clipboard: {preview}\nUse this URL?",
+                    message=f"Detected {kind_label} from clipboard: {preview}\nUse this input?",
                     default=True,
                 ).execute()
             except (KeyboardInterrupt, Exception):
@@ -254,7 +309,7 @@ def acquire_url(
                     raise typer.Exit(130)
                 overrides = _interactive_overrides_prompt()
                 return url, overrides
-        # Use clipboard URL without confirm (non-TTY or no inquirer)
+        # Use clipboard input without confirm (non-TTY or no inquirer)
         overrides = _interactive_overrides_prompt() if is_tty and inquirer else {}
         return content.strip(), overrides
 

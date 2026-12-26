@@ -4,8 +4,10 @@ File management utilities for save path, directory creation, and file organizati
 
 import os
 import platform
+import re
 import shutil
 import subprocess
+import unicodedata
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -111,30 +113,148 @@ def detect_source_type(url: str) -> str:
     return "unknown"
 
 
-def sanitize_filename(filename: str, max_length: int = 200) -> str:
+DEFAULT_STEM_MAX_LENGTH = 100
+DEFAULT_STEM_MAX_BYTES = 180
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+_WHITESPACE_CTRL_RE = re.compile(r"[\t\r\n]+")
+_CONTROL_AND_INVISIBLE_RE = re.compile(
+    r"[\x00-\x1f\x7f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]"
+)
+_UNSAFE_FILENAME_CHARS_RE = re.compile(r'[<>:"/\\|?*]')
+_REAL_EXT_RE = re.compile(r"^\.[A-Za-z0-9]{1,10}$")
+
+
+def _parse_bool_flag(raw: object) -> Optional[bool]:
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    if isinstance(raw, str):
+        value = raw.strip().lower()
+        if value in ("1", "true", "yes", "on"):
+            return True
+        if value in ("0", "false", "no", "off"):
+            return False
+    return None
+
+
+def resolve_restrict_filenames(config) -> bool:
+    """Resolve restrict_filenames setting.
+
+    Precedence: RESTRICT_FILENAMES env > media.video.restrict_filenames >
+    config RESTRICT_FILENAMES > default True.
+    """
+    env_raw = os.getenv("RESTRICT_FILENAMES")
+    if env_raw is not None and env_raw.strip() != "":
+        parsed = _parse_bool_flag(env_raw)
+        if parsed is not None:
+            return parsed
+
+    for key in ("media.video.restrict_filenames", "RESTRICT_FILENAMES"):
+        parsed = _parse_bool_flag(config.get(key))
+        if parsed is not None:
+            return parsed
+
+    return True
+
+
+def _truncate_stem(
+    text: str, max_length: int, max_bytes: int, *, restricted: bool
+) -> str:
+    if max_length > 0 and len(text) > max_length:
+        text = text[:max_length]
+    if max_bytes > 0 and len(text.encode("utf-8")) > max_bytes:
+        text = text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
+    if restricted:
+        return text.rstrip("._ ")
+    return text.rstrip(". \u200d")
+
+
+def sanitize_title_stem(
+    title: str,
+    *,
+    restricted: bool = True,
+    max_length: int = DEFAULT_STEM_MAX_LENGTH,
+    max_bytes: int = DEFAULT_STEM_MAX_BYTES,
+    fallback: str = "untitled",
+) -> str:
+    """Sanitize a bare media title into a cross-platform folder/file stem.
+
+    Never calls ``os.path.splitext`` so internal dots (e.g. ``2.0``) are kept.
+    """
+    text = "" if title is None else str(title)
+    text = _WHITESPACE_CTRL_RE.sub(" ", text)
+    text = _CONTROL_AND_INVISIBLE_RE.sub("", text)
+
+    if restricted:
+        text = (
+            unicodedata.normalize("NFKD", text)
+            .encode("ascii", "ignore")
+            .decode("ascii")
+        )
+        text = re.sub(r"[^A-Za-z0-9._-]+", "_", text)
+        text = re.sub(r"_+", "_", text)
+        text = text.strip("._ ")
+        if text.startswith("-") and text.strip("-"):
+            text = "_" + text
+    else:
+        text = _UNSAFE_FILENAME_CHARS_RE.sub("_", text)
+        text = re.sub(r"\s+", " ", text)
+        text = text.strip(". \u200d")
+
+    text = _truncate_stem(text, max_length, max_bytes, restricted=restricted)
+
+    if not text or (restricted and not text.strip("._- ")):
+        text = fallback or "untitled"
+
+    if text.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
+        text = f"_{text}"
+        text = _truncate_stem(text, max_length, max_bytes, restricted=restricted)
+
+    logger.debug(f"Sanitized title stem: {text}")
+    return text
+
+
+def sanitize_filename(
+    filename: str, max_length: int = 200, *, restricted: bool = False
+) -> str:
     """
     Sanitize filename for cross-platform compatibility.
 
     Args:
         filename: Original filename
         max_length: Maximum filename length
+        restricted: Restrict stem characters to ASCII/underscores
 
     Returns:
         Sanitized filename
     """
-    import re
+    raw = str(filename or "")
+    name, ext = os.path.splitext(raw)
+    if name and _REAL_EXT_RE.match(ext):
+        stem_input = name
+    else:
+        stem_input = raw
+        ext = ""
 
-    # Remove or replace invalid characters
-    filename = re.sub(r'[<>:"/\\|?*]', "_", filename)
-    # Remove leading/trailing dots and spaces
-    filename = filename.strip(". ")
-    # Limit length
-    if len(filename) > max_length:
-        name, ext = os.path.splitext(filename)
-        filename = name[: max_length - len(ext)] + ext
-
-    logger.debug(f"Sanitized filename: {filename}")
-    return filename
+    stem_budget = max(1, max_length - len(ext))
+    byte_budget = max(1, 255 - len(ext.encode("utf-8")))
+    clean_stem = sanitize_title_stem(
+        stem_input,
+        restricted=restricted,
+        max_length=stem_budget,
+        max_bytes=byte_budget,
+        fallback="untitled",
+    )
+    sanitized = f"{clean_stem}{ext}"
+    logger.debug(f"Sanitized filename: {sanitized}")
+    return sanitized
 
 
 def find_ffmpeg_binary() -> Optional[Path]:

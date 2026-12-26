@@ -38,11 +38,18 @@ ROOT_BOOLEAN_FLAGS = {
     "--verbose",
     "--plain",
     "--no-config",
+    "--transcribe",
+    "--no-transcribe",
+    "--no-summarize",
+    "--overwrite",
 }
 
 # Root flags that consume a following value token.
 ROOT_VALUE_FLAGS = {
     "--download-dir",
+    "--language",
+    "--translate-to",
+    "--audio-track",
 }
 
 
@@ -93,12 +100,44 @@ def normalize_argv(argv: list[str]) -> list[str]:
     if not prefix_tokens:
         return argv
 
-    # Do not reorder command invocations, except --plain after debug/doctor.
+    # Do not reorder command invocations, except --plain after debug/doctor and
+    # batch-supported root boolean flags after `batch` (since root callback owns
+    # optional positional `url`, Typer routes `batch` via main() unless hoisted).
     first_non_flag = _first_non_flag_token(prefix_tokens)
     if first_non_flag in ROOT_COMMANDS:
         if first_non_flag in {"debug", "doctor"} and "--plain" in prefix_tokens:
             rest = [token for token in prefix_tokens if token != "--plain"]
             return [program, "--plain", *rest, *suffix_tokens]
+        if (
+            first_non_flag == "batch"
+            and "--help" not in prefix_tokens
+            and "-h" not in prefix_tokens
+        ):
+            batch_hoist = {
+                "--transcribe",
+                "--no-transcribe",
+                "--no-summarize",
+                "--overwrite",
+            }
+            batch_value_hoist = {"--language", "--translate-to"}
+            hoisted: list[str] = []
+            rest: list[str] = []
+            idx = 0
+            while idx < len(prefix_tokens):
+                tok = prefix_tokens[idx]
+                if tok in batch_hoist:
+                    hoisted.append(tok)
+                elif tok in batch_value_hoist and idx + 1 < len(prefix_tokens):
+                    hoisted.extend([tok, prefix_tokens[idx + 1]])
+                    idx += 2
+                    continue
+                elif any(tok.startswith(f"{f}=") for f in batch_value_hoist):
+                    hoisted.append(tok)
+                else:
+                    rest.append(tok)
+                idx += 1
+            if hoisted:
+                return [program, *hoisted, *rest, *suffix_tokens]
         return argv
 
     reordered_flags: list[str] = []

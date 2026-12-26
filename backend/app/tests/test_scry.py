@@ -143,6 +143,22 @@ def test_discover_companions_finds_info_md_beside_seal(tmp_path: Path) -> None:
     assert found["ytdlp_info_json"] is None
 
 
+def test_discover_companions_matches_dotted_stem_over_truncated_distractor(
+    tmp_path: Path,
+) -> None:
+    """Dotted media stems match their full .info.md/.info.json, not a truncated sibling."""
+    media = tmp_path / "My_Video_2.0_Full_Walkthrough.flac"
+    exact_md = tmp_path / "My_Video_2.0_Full_Walkthrough.info.md"
+    exact_json = tmp_path / "My_Video_2.0_Full_Walkthrough.info.json"
+    distractor_md = tmp_path / "My_Video_2.info.md"
+    distractor_json = tmp_path / "My_Video_2.info.json"
+    for p in (media, exact_md, exact_json, distractor_md, distractor_json):
+        p.write_text("stub\n", encoding="utf-8")
+    found = discover_companions(media)
+    assert found["companion_info"] == str(exact_md)
+    assert found["ytdlp_info_json"] == str(exact_json)
+
+
 def test_scry_reads_cloud_object_url_from_companion_and_health_only_when_present(
     tmp_path: Path,
 ) -> None:

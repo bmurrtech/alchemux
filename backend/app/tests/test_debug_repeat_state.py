@@ -38,9 +38,7 @@ def test_first_known_issue_hit_prints_workaround_without_debug_cta(
     assert "Run alchemux debug" not in captured.err
 
 
-def test_second_hit_within_window_reprints_repeat_hint(
-    tmp_path: Path, capsys
-) -> None:
+def test_second_hit_within_window_reprints_repeat_hint(tmp_path: Path, capsys) -> None:
     kwargs = dict(
         stage="distill",
         message="HTTP Error 403: Forbidden",
@@ -63,9 +61,7 @@ def test_version_change_resets_repeat_count(
     def fake_versions() -> tuple[str, str]:
         return versions["value"]
 
-    monkeypatch.setattr(
-        "app.core.fracture_runtime._versions", fake_versions
-    )
+    monkeypatch.setattr("app.core.fracture_runtime._versions", fake_versions)
     kwargs = dict(
         stage="distill",
         message="HTTP Error 403: Forbidden",
@@ -121,9 +117,7 @@ def test_success_clears_repeat_state(tmp_path: Path) -> None:
     assert read_repeat_state(tmp_path) is None
 
 
-def test_corrupt_repeat_state_behaves_like_first_hit(
-    tmp_path: Path, capsys
-) -> None:
+def test_corrupt_repeat_state_behaves_like_first_hit(tmp_path: Path, capsys) -> None:
     folder = tmp_path / "debug"
     folder.mkdir()
     (folder / REPEAT_STATE_NAME).write_text("{not-json", encoding="utf-8")
@@ -140,9 +134,7 @@ def test_corrupt_repeat_state_behaves_like_first_hit(
     assert "Run alchemux debug" not in captured.err
 
 
-def test_environment_limits_never_print_debug_cta(
-    tmp_path: Path, capsys
-) -> None:
+def test_environment_limits_never_print_debug_cta(tmp_path: Path, capsys) -> None:
     for code in ("E-USE-NO-TTY", "E-ENV-CLIPBOARD"):
         emit_fracture(
             stage="scribe",

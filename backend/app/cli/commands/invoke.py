@@ -11,7 +11,7 @@ from app.cli.commands.distill import distill
 
 
 def invoke(
-    url: str = typer.Argument(..., help="Source URL to transmute"),
+    url: str = typer.Argument(..., help="Source URL or local media path to transmute"),
     audio_format: Optional[str] = typer.Option(
         None, "--audio-format", "-a", help="Audio codec/format"
     ),
@@ -47,6 +47,36 @@ def invoke(
     download_dir_override: Optional[str] = typer.Option(
         None, "--download-dir", help="Output directory (used with --no-config)"
     ),
+    transcribe: bool = typer.Option(
+        False, "--transcribe", help="Run local STT for this invocation"
+    ),
+    no_transcribe: bool = typer.Option(
+        False, "--no-transcribe", help="Skip local STT and summary for this invocation"
+    ),
+    no_summarize: bool = typer.Option(
+        False, "--no-summarize", help="Skip local summary for this invocation"
+    ),
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        help="Overwrite existing output files without prompting",
+    ),
+    language: Optional[str] = typer.Option(
+        None,
+        "--language",
+        help="Source language hint for local STT (one-time override)",
+    ),
+    translate_to: Optional[str] = typer.Option(
+        None,
+        "--translate-to",
+        help="Translate speech to target language (30B model only, 'en' in v1)",
+    ),
+    audio_track: Optional[int] = typer.Option(
+        None,
+        "--audio-track",
+        min=1,
+        help="1-based audio stream index for local multi-track media files",
+    ),
 ) -> None:
     """
     Invoke the full transmutation ritual.
@@ -78,4 +108,13 @@ def invoke(
         plain=plain,
         no_config=no_config,
         download_dir_override=download_dir_override,
+        transcribe=transcribe,
+        no_transcribe=no_transcribe,
+        no_summarize=no_summarize,
+        overwrite=overwrite,
+        language=language if isinstance(language, str) else None,
+        translate_to=translate_to if isinstance(translate_to, str) else None,
+        audio_track=audio_track
+        if isinstance(audio_track, int) and not isinstance(audio_track, bool)
+        else None,
     )

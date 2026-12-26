@@ -88,22 +88,33 @@ def get_user_config_dir() -> Path:
     return config_dir
 
 
-def get_default_output_dir() -> Path:
+def get_default_output_dir(
+    *,
+    platform_name: Optional[str] = None,
+    home: Optional[Path] = None,
+) -> Path:
     """
-    Get platform-specific default output directory.
+    Get OS-dynamic default output directory for sealed media.
 
     Returns:
-        - All platforms: ~/Downloads/Alchemux/ (user-friendly default)
-
-    Reference: https://platformdirs.readthedocs.io/en/latest/api.html#user-downloads-directory
+        - macOS: ~/Movies
+        - Windows: C:\\Users\\<username>\\Videos
+        - Linux / other: ~/Videos
     """
-    if PLATFORMDIRS_AVAILABLE:
-        downloads = user_downloads_path()
-        output_dir = downloads / "Alchemux"
-    else:
-        output_dir = Path.home() / "Downloads" / "Alchemux"
+    plat = (platform_name or sys.platform).lower()
+    user_home = home if home is not None else Path.home()
+    if plat == "darwin" or plat.startswith("macos"):
+        return user_home / "Movies"
+    return user_home / "Videos"
 
-    return output_dir
+
+def get_fallback_downloads_dir(*, home: Optional[Path] = None) -> Path:
+    """Fallback Downloads directory suggested when user declines the OS media default."""
+    if home is not None:
+        return home / "Downloads"
+    if PLATFORMDIRS_AVAILABLE:
+        return user_downloads_path()
+    return Path.home() / "Downloads"
 
 
 def get_pointer_file_path() -> Path:
@@ -312,10 +323,12 @@ class ConfigManager:
         Returns:
             True if key is a secret and should go in .env
         """
-        # Browser/profile selectors are preferences, not cookie values. Keep the
-        # explicit allowlist before broad cookie-name matching so this user-facing
-        # option remains in config.toml and no cookie material is ever stored.
-        if key.lower() == "ytdl.cookies_from_browser":
+        # Non-secret preference keys that happen to contain secret substrings
+        # (COOKIE, TOKEN) stay in config.toml so no secret store is polluted.
+        if key.lower() in (
+            "ytdl.cookies_from_browser",
+            "local_ai.summary_max_tokens",
+        ):
             return False
 
         secret_patterns = [
@@ -365,6 +378,14 @@ class ConfigManager:
                 )
                 logger.debug(f"Config get (toml): {key} = {value}")
                 return value
+
+        from app.core.local_ai_config import LOCAL_AI_DEFAULTS
+
+        if key in LOCAL_AI_DEFAULTS:
+            return LOCAL_AI_DEFAULTS[key]
+
+        if key == "product.dev_mode":
+            return "false"
 
         # Fallback to .env
         value = os.getenv(key, default)
@@ -459,10 +480,11 @@ class ConfigManager:
         """
         if not self.toml_example_path.exists():
             # If example doesn't exist, create minimal config.toml
+            from .local_ai_config import local_ai_toml_defaults
             from .toml_config import write_toml
 
             minimal_config = {
-                "product": {"arcane_terms": True},
+                "product": {"arcane_terms": True, "dev_mode": False},
                 "ui": {"auto_open": True, "plain": False},
                 "logging": {"level": "warning", "debug": False, "verbose": False},
                 "eula": {"accepted": False, "accepted_at": "", "acceptance_hash": ""},
@@ -476,6 +498,7 @@ class ConfigManager:
                         "quality": "192k",
                         "sample_rate": 16000,
                         "channels": 1,
+                        "preferred_language": "eng",
                     },
                     "video": {
                         "enabled": False,
@@ -493,6 +516,7 @@ class ConfigManager:
                     "info_file_format": "md",
                     "ytdlp_sidecars": False,
                 },
+                "local_ai": local_ai_toml_defaults(),
                 "storage": {
                     "destination": "local",
                     "fallback": "local",
@@ -787,10 +811,13 @@ class EphemeralConfig:
         self.toml_path = Path(os.devnull)  # unused
 
     def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        from app.core.local_ai_config import LOCAL_AI_DEFAULTS
+
         ephemeral_defaults: Dict[str, str] = {
             "paths.output_dir": self._download_dir,
             "paths.temp_dir": str(Path(self._download_dir) / ".temp"),
             "product.arcane_terms": "true",
+            "product.dev_mode": "false",
             "ARCANE_TERMS": "true",
             "ui.auto_open": "false",
             "ui.plain": "false",
@@ -801,13 +828,16 @@ class EphemeralConfig:
             "media.audio.quality": "192k",
             "media.audio.sample_rate": "16000",
             "media.audio.channels": "1",
+            "media.audio.preferred_language": "eng",
             "media.video.enabled": "false",
             "media.video.format": "",
+            "media.video.restrict_filenames": "true",
             "TEMP_PATH": str(Path(self._download_dir) / ".temp"),
             "RESTRICT_FILENAMES": "true",
             "download.info_file": "true",
             "download.info_file_format": "md",
             "download.ytdlp_sidecars": "false",
+            **LOCAL_AI_DEFAULTS,
             "RETRIES": "3",
             "FORCE_OVERWRITES": "false",
             "FLAC_OVERRIDE": "false",

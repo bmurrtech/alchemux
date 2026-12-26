@@ -44,23 +44,32 @@ class TestGetUserConfigDir:
 
 
 class TestGetDefaultOutputDir:
-    """Tests for get_default_output_dir()."""
+    """Tests for OS-dynamic get_default_output_dir() and fallback Downloads dir."""
 
     def test_returns_path_object(self):
         """Should return a Path object."""
         result = get_default_output_dir()
         assert isinstance(result, Path)
 
-    def test_contains_alchemux(self):
-        """Path should contain Alchemux."""
-        result = get_default_output_dir()
-        assert "Alchemux" in str(result) or "alchemux" in str(result).lower()
+    def test_resolves_os_media_folder_per_platform(self):
+        """macOS defaults to ~/Movies; Linux and Windows default to ~/Videos."""
+        fake_home = Path("/tmp/test-user-home")
+        assert get_default_output_dir(platform_name="darwin", home=fake_home) == (
+            fake_home / "Movies"
+        )
+        assert get_default_output_dir(platform_name="linux", home=fake_home) == (
+            fake_home / "Videos"
+        )
+        assert get_default_output_dir(platform_name="win32", home=fake_home) == (
+            fake_home / "Videos"
+        )
 
-    def test_is_under_downloads(self):
-        """Path should be under Downloads directory."""
-        result = get_default_output_dir()
-        # Case-insensitive check for "downloads" in path
-        assert "downloads" in str(result).lower()
+    def test_fallback_downloads_dir_points_to_downloads(self):
+        """Fallback alternative suggests the user's Downloads folder."""
+        from app.core.config_manager import get_fallback_downloads_dir
+
+        fake_home = Path("/tmp/test-user-home")
+        assert get_fallback_downloads_dir(home=fake_home) == fake_home / "Downloads"
 
 
 class TestPointerFile:

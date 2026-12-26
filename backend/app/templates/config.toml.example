@@ -5,6 +5,8 @@
 [product]
 # If true, show arcane terminology + "transmute" command naming in help/output.
 arcane_terms = true
+# If true, `doctor` lists unused model-store files without purging them.
+dev_mode = false
 
 [ui]
 # Default UX preferences (flags can override for a single run)
@@ -38,7 +40,7 @@ acceptance_hash = ""   # Acceptance verification hash (auto-set on acceptance)
 
 [paths]
 # User content root (media outputs). App config stays in the OS config directory.
-# Default at setup: ~/Downloads/Alchemux (OS Downloads folder). Existing configs are not migrated.
+# Default at setup: OS media folder (macOS ~/Movies, Linux ~/Videos, Windows C:\Users\<user>\Videos; fallback ~/Downloads). Existing configs are not migrated.
 output_dir = "./downloads"
 temp_dir = ".temp"          # Hidden work dir under the config directory
 
@@ -50,6 +52,8 @@ sample_rate = 16000    # ASR default (Hz)
 channels = 1           # ASR default (mono)
 # When multiple enabled, all are produced (setup wizard populates from checkbox)
 enabled_formats = ["flac"]
+# Preferred audio track language for multi-track local files (ISO code)
+preferred_language = "eng"
 
 [media.video]
 # Video is disabled by default. Set enabled=true to allow video downloads.
@@ -78,6 +82,40 @@ info_file_format = "md"
 # Optional yt-dlp machine-readable sidecars (.info.json + .description). Default off.
 # Separate from the human-readable companion info file above.
 ytdlp_sidecars = false
+
+[local_ai]
+# On-device speech-to-text (audio.cpp), Silero VAD, diarization, and summarization (llama.cpp).
+# Automatic summarization requires automatic transcription.
+auto_transcribe = false
+auto_summarize = false
+# Default-on speaker diarization (0.11 GB diarizer downloaded only when enabled on 0.6B).
+diarize = true
+# masked | attribution (masked default; attribution is cheaper)
+speaker_mode = "masked"
+# Save <stem>.speaker-timeline.json beside sealed media (default true; set false to omit timeline while keeping SRT/VTT)
+save_speaker_timeline = true
+# Prefix SRT/VTT caption cues with "Speaker N:" on multi-speaker runs (default false: spoken words only)
+caption_speaker_prefix = false
+# auto | cpu (auto detects CUDA / Metal / CPU; cpu forces CPU for both engines)
+hardware = "auto"
+# STT: nemotron-3.5-asr-0.6b | nemotron-3.5-transcribe-30b
+stt_model = "nemotron-3.5-asr-0.6b"
+# Summary: nemotron-3.5-bolt-e4b (only supported summary model)
+summary_model = "nemotron-3.5-bolt-e4b"
+# Summary output-length preset: 2048 | 4096 | 6144 (context stays 8192)
+summary_max_tokens = 4096
+# auto | en | supported 2-3 letter language code
+language = "auto"
+# Empty = off; "en" translates to English (30B model only in v1)
+translate_to = ""
+# Empty = OS Alchemux application directory models/
+# (macOS: ~/Library/Application Support/Alchemux/models,
+#  Linux: ${XDG_CONFIG_HOME:-~/.config}/alchemux/models,
+#  Windows: %APPDATA%\Alchemux\models).
+# Set to reuse another app's compatible model files (matched by name + size + SHA-256).
+model_store = ""
+# Empty = summary-prompt.md beside config.toml. Edit that file to change summary instructions.
+summary_prompt_file = ""
 
 # Optional yt-dlp options (env: YTDL_IMPERSONATE, YTDL_COOKIES_FROM_BROWSER, YTDL_FORCE_IPV4, YTDL_AUDIO_FORMAT_SELECTOR, YTDL_PLAYER_CLIENT).
 # [ytdl]

@@ -7,6 +7,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-26
+
+Minor: on-device transcription, captions, optional summaries, local media input, plus the unpublished 0.1.8 debug and YouTube fixes.
+
+### Added
+
+- Optional on-device local STT and summary: setup/config toggles, `--transcribe` / `--no-transcribe` / `--no-summarize` (including `alchemux batch` forwarding), companion Summary and Transcript sections, OS-dynamic application-directory model/runtime store (`models/` + `runtimes/`), verified custom model reuse (filename + size + SHA-256), interactive download consent and concurrent downloads, `config show` local-AI rows, and `doctor`/`debug` readiness + guided repair
+- Replaced `whisper.cpp` STT with managed `audio.cpp` (`v0.9.9` pinned separate runtime manifest with Windows CUDA 12.4 + `cudart`, Linux x64 CUDA colab-gated, `-cpu-portable`, macOS Metal/CPU, ARM64 unavailable notice, pin-mismatch upgrade hint + `doctor` atomic upgrade, and `--list-loaders` feature checks)
+- Zero-dependency hardware probing (`nvidia-smi` + stdlib RAM pre-install; single-shot `audiocpp_cli --list-devices --json` post-install) with pure `pick_tier()` (`A_30B_resident` / `B_30B_offload` / `C_small_pair`), `local_ai.hardware` (`auto` | `cpu`), dynamic setup wizard flow (`Y/n` STT, Tier A/B `y/N` 30B, `Y/n` diarization, Auto language, summary default-off `N/y`), and kill-switch diarizer download rule
+- Silero VAD silence gating (preserving exact sample count `N` on diarized 0.6B path; VAD slicing when diarization is off or on 30B; pinned fallback weight if not bundled), Nemotron 3 Diarization Q8_0 streaming, final `seglst.json` parsing (`local_ai.save_speaker_timeline` default `true`, `<stem>.speaker-timeline.json`; set `false` to omit timeline while keeping SRT/VTT), `< 2.0 s` ghost-speaker filter, single-speaker plain-prose collapse, and 8-speaker ceiling note
+- Optional Nemotron 3.5 Transcribe 30B `IQ4_NL` (official/Jmica pin candidate, Tier A→B offload step-down, built-in `default` + `translation` templates only, hour-plus chunking near 50 min with `Part k — speaker IDs reset`), `--language` (40-language short-code table + 0.6B locale map) and `--translate-to` (30B English v1, `"Translated from <lang>"` companion front matter, preflight error on 0.6B)
+- Detect-only FFmpeg minimum-version security advisory in `alchemux doctor`, `scripts/generate_audiocpp_manifest.py`, and scheduled `.github/workflows/audiocpp-bump.yml` contract-check workflow
+- `alchemux doctor` unused-model detection and TTY-gated `Y/n` purging scoped strictly to Alchemux's own `models/` directory (non-TTY read-only; external `local_ai.model_store` untouched)
+- Mid-run duplicate/overwrite guard in `distill` (`N/y` prompt on TTY, skip with warning on non-TTY) plus `--overwrite` one-run override flag across root CLI, `invoke`, and `batch`
+- Opt-in single-request live local-AI probe (`ALCHEMUX_LIVE_LOCAL_AI=1`) separate from deterministic offline and local-HTTP CLI fixtures
+- Editable local summary prompt at `summary-prompt.md` beside `config.toml`: `setup` copies the shipped prompt, `config show` lists the path, and `doctor` restores the shipped prompt when the file is missing, empty, or the configured path does not exist
+- Local summary prompt (`summary-prompt.md`) drops the word-correction list, wraps transcript text in `<transcript_data>` delimiters as untrusted data against prompt injection, aligns chunks best-effort to yt-dlp chapter timestamps (speaker-turn fallback), and merges partial digests recursively within `-c 8192`
+- Off-by-default `product.dev_mode` (`config.toml` + `alchemux config` → Product & Dev Settings): when enabled, `alchemux doctor` lists unused model-store files and legacy `runtimes/llama/` directories without offering or running purge
+- Product SRT and WebVTT caption export (`app.core.captions`) built from speaker-timeline turns (42-char × 2-line wrapping, overlap clamping, integer-ms timestamps, FFmpeg `-c:s webvtt` conversion, header/count/monotonicity validation), omitting `Speaker N:` prefixes by default with optional `local_ai.caption_speaker_prefix` and VTT `speaker-N` cue ids
+- Local media input on the root CLI, interactive paste, and clipboard (`mp4`, `mkv`, `mov`, `webm`, `mp3`, `m4a`, `aac`, `flac`, `wav`, `ogg`, `opus`): ffprobe validation with accepted-format list, non-destructive audio seal first, SHA-256 + audio start offset provenance in companion, multi-track selection (`default` flag → `media.audio.preferred_language` default `eng` → first; `--audio-track N` 1-based override), and local `--video` remux vs H.264/AAC MP4 normalize (recording `lossy=yes/no`; URL `--video` unchanged; batch stays URL-only)
+- Configurable `local_ai.summary_max_tokens` presets (`2048` / `4096` / `6144`, context stays `8192`): hardware-suggested initial value written by setup (`2048` when RAM ≤ 8 GB or Bolt unfit, else `4096`), selectable in `alchemux config`, displayed in `config show`, and explicitly allowlisted in `config.toml` (not `.env`)
+- Cancel-safe early companion metadata write (after mux/seal) and incremental rewrites (after upload, STT/captions with sidecar list, and summary), child process-tree termination on Ctrl+C (`app.utils.subprocess_utils`, including Windows `taskkill /T /F` ordering), stage + elapsed progress on both TTY and non-TTY/`--plain`, incomplete-seal resume (STT/captions or summary-only without re-download/re-ingest), and `.srt`/`.vtt`/`.speaker-timeline.json` overwrite detection
+- Programmatic 3-pass cascading dependency upgrade script (`scripts/tiered_dep_upgrade.py`) and weekly scheduled workflow (`.github/workflows/deps-watch.yml`) that independently validates and applies green tiers (`pass1_critical_security` → `pass2_core_cli_media` → `pass3_cloud_dev`) in a single PR without blocking critical upgrades or affecting the `main` CI badge
+- GitHub Sponsors sidebar via `.github/FUNDING.yml` for Ko-fi (`bmurrtech`) and Buy Me a Coffee (`bmurrtech`)
+
+### Changed
+
+- README covers local AI transcription, diarization, summarization, SRT/VTT captions, local media to 16 kHz FLAC, a Commands digest table, llama.cpp / audio.cpp / NVIDIA Nemotron acknowledgements, and `llama.cpp` as an optional `PATH` prerequisite (no longer downloaded by Alchemux)
+- README adds an AI-agent CTA to `backend/AGENTS.md`, a Why Use Alchemux section, and an `amx` Commands table with a note that `alchemux` and `amx` are interchangeable
+- README agent CTA is a TIP with a copy-paste prompt that points agents at the public GitHub `backend/AGENTS.md`
+- Rewrote `backend/AGENTS.md` for non-TTY agent runs: intent-to-flag routing, prereqs, hardware bar for summarization, sequential URL processing instead of TTY `batch`, known-issue recovery, and GitHub issue drafts for third-party summary API requests
+- Expanded `backend/AGENTS.md` with broader user-intent examples covering download, video, local files, captions, summary, translation, inspect, doctor, update, debug, cloud, and multi-URL runs
+- Decoupled `llama.cpp` from Alchemux's managed runtime downloads: removed pinned `llama.cpp` binaries from `runtime_manager.py`, resolve `llama-cli` strictly from `PATH` or `ALCHEMUX_LLAMA_BIN` with a `--help` probe for `--jinja`/`--reasoning`, keep `alchemux setup` non-blocking (printing the OS-specific install/upgrade command at the end of setup when summarization is enabled and `llama-cli` is missing or outdated), surface dynamic OS-specific install/upgrade commands inline and in the `alchemux doctor` issue summary, ignore legacy `<app_data>/runtimes/llama/` directories, and flag unused legacy directories in `alchemux doctor` (with optional TTY cleanup suppressed when `product.dev_mode = true`); `audio.cpp` remains Alchemux-managed
+- Changed `local_ai.save_speaker_timeline` default to `true` and wired `export_captions()` to honor it so setting `false` omits `<stem>.speaker-timeline.json` while still writing `.srt` and `.vtt`
+- Upgraded `uv.lock` dependencies (including `yt-dlp 2026.12.12`, `cryptography 51.0.1`, `urllib3 2.8.1`, `requests 2.34.2`, `certifi 2026.11.20`, `typer 0.30.1`, `rich 15.0.0`, `mutagen 1.48.1`, `boto3 1.45.8`, `google-cloud-storage 3.18.2`, `pytest 9.2.0`)
+- Local summary defaults off (`N/y`) on every machine; Bolt E4B (`nemotron-3.5-bolt-e4b`) is the only summary model (Qwen 3.5 4B and Inkling 2 Mini removed from setup, config, registry, and docs; unreleased configs referencing them resolve to Bolt). 30B opt-in prompt asks `Use 30B for better speaker labels? Longer processing.` (default No)
+- Local summary chunk/merge cap raised from `1024` to `2048` tokens, final pass uses `local_ai.summary_max_tokens` (default `4096`), multi-chunk partial/intermediate prompts omit the full chapter outline, empty/placeholder chapter bodies soft-fail product summary while preserving Transcript/captions, and FFmpeg 16 kHz extract timeout raised from `600 s` to `3600 s`
+- `--translate-to` skips SRT, VTT, and speaker timeline sidecars while preserving translated Transcript and `Translated from <lang>` front matter
+- Deduplicated `local_ai` default dicts in `config_manager.py` (derived from `local_ai_config.py`) and removed duplicate `Summary prompt:` line below the `config show` table
+- Renamed user-facing SegLST to **speaker timeline** (`app.core.speaker_timeline`, `local_ai.save_speaker_timeline`, `<stem>.speaker-timeline.json`); legacy `<stem>.seglst.json` sidecars and `local_ai.save_seglst` remain readable (internal engine work-dir `seglst.json` unchanged)
+- Summary engine runs one-shot `llama-cli` with explicit `-c 8192 -ctk q8_0 -ctv q8_0 --jinja --reasoning off --chat-template-kwargs '{"enable_thinking":false}' --temp 0.3 --top-p 0.95` and defensive thought-block / special-token stripping so KV cache clears per run and reasoning markers never leak into `.info.md`
+- Interactive and non-TTY/`--plain` local STT and summary runs show stage status and elapsed time for audio prep, speech detection, speaker identification, transcription, and summarization including generation t/s
+- Default `paths.output_dir` now resolves dynamically to the OS media folder (`~/Movies` on macOS, `~/Videos` on Linux, `C:\Users\<username>\Videos` on Windows), with `alchemux setup` prompting `Y/n` and offering `~/Downloads` when declined (existing configs unchanged)
+
+### Fixed
+
+- Dot-based title truncation and cross-platform filename sanitization: added `sanitize_title_stem()` (no `os.path.splitext` on bare titles; wired `media.video.restrict_filenames` + `RESTRICT_FILENAMES` env override directly onto the stem; prefixes Windows reserved names including dotted stems like `NUL.2.0`; strips control/zero-width/bidi chars while keeping emoji ZWJ in unrestricted mode; caps stems at 100 chars / 180 UTF-8 bytes; falls back cleanly on empty/emoji-only titles), escaped `%` → `%%` in literal yt-dlp `outtmpl` prefixes, exposed `media.video.restrict_filenames` in `EphemeralConfig`, and fixed `scry.discover_companions()` for dotted media stems
+- Live E2E `audio.cpp` `v0.9.9` integration fixes: added the missing `Nemotron-3.5-ASR-Streaming-0.6B-GGUF/` subdirectory to the `nemotron-3.5-asr-0.6b` registry URL; included the target filename in `model_download.py` failure messages; handled empty Silero VAD results when `audiocpp_cli` omits `--segments-out` and emits key=value metadata on stdout; switched Tier B 30B offload option from `moe_disk_experts=true` to `nemotron_transcribe.disk_experts=true`; parsed `nemotron_transcribe.result.v1` `custom_schema_output` (with `<spk:N>` and `text_output=` fallbacks) for 30B diarization and translation; documented idempotent reuse and guided model/runtime upgrades in `docs/install.md` (with short callouts in `README.md` and `docs/configs.md`)
+- Apple Silicon Metal 30B fit gate in `pick_tier()` (`A_30B_resident` when Metal working set / unified RAM fits decoder+encoder plus margin; `C_small_pair` refusal without silent CPU fallback when unfit), aligned `nemotron-3.5-transcribe-30b` registry label (`Metal/CUDA`), `config` wizard warning, and `doctor` warning
+- Multi-format URL runs (`--video --transcribe`) no longer overwrite `# Summary`, `# Transcript`, or `## Sidecars` in the companion file on subsequent formats or cloud-URL updates
+- Windows `terminate_process_tree()` now invokes `taskkill /T /F /PID` before `proc.terminate()` so child process trees are cleaned up while the parent PID is still alive
+- `read_companion_sections()` now stops scanning header fields (`Video Output`, `Translated from`) once `Description` / `Chapters` / `Sidecars` / `# Summary` begins, preventing spoofed description text from leaking into resumed companions
+- `alchemux setup` completion panel now directs users to `alchemux doctor` (instead of legacy `alchemux config doctor`), and moving `app.core.setup_wizard` imports inside `app.cli.commands.setup.setup()` resolved a circular import when importing `setup_wizard` standalone
+- `docs/configs.md` YouTube `player_client` example now matches the stock-client default
+- Shipped default `summary-prompt.md` is tracked under `backend/app/templates/` so installs can copy the local summary prompt
+
 ## [0.1.8] — 2026-12-19
 
 Patch: local debug reporting, fracture codes, YouTube/yt-dlp-ejs distill defaults, and config/doctor fixes.
@@ -177,7 +233,8 @@ UX polish release: quieter failures by default, guided FFmpeg checks in setup, O
 - Optional S3 / GCP upload, config doctor, video download support
 - Agent-oriented docs (`backend/AGENTS.md`) and contributor guide
 
-[Unreleased]: https://github.com/bmurrtech/alchemux/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/bmurrtech/alchemux/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/bmurrtech/alchemux/compare/v0.1.7...v0.2.0
 [0.1.8]: https://github.com/bmurrtech/alchemux/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/bmurrtech/alchemux/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/bmurrtech/alchemux/compare/v0.1.4...v0.1.6

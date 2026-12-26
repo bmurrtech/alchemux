@@ -15,13 +15,22 @@ except ImportError:
 
 from app.core.logger import setup_logger, get_ytdl_logger, log_error
 from app.core.config_manager import ConfigManager
-from app.utils.file_utils import get_ffmpeg_location, resolve_work_dir
+from app.utils.file_utils import (
+    get_ffmpeg_location,
+    resolve_restrict_filenames,
+    resolve_work_dir,
+)
 
 logger = setup_logger(__name__)
 
 # yt-dlp stock clients are the default. Forcing android,web now often yields
 # storyboard-only formats ("Requested format is not available").
 _PLAYER_CLIENT_PASSTHROUGH = frozenset({"", "default", "auto", "off", "none"})
+
+
+def _escape_outtmpl_literal(text: str) -> str:
+    """Escape literal percent signs so yt-dlp outtmpl never interpolates them."""
+    return text.replace("%", "%%")
 
 
 def _resolve_youtube_player_clients(
@@ -113,6 +122,7 @@ class MediaDownloader:
         flac_flag: bool = False,
         video_enabled_override: bool = False,
         progress_hook: Optional[Callable] = None,
+        overwrite: bool = False,
     ) -> Dict[str, Any]:
         """
         Build yt-dlp options dictionary.
@@ -135,24 +145,24 @@ class MediaDownloader:
         temp_dir = str(resolve_work_dir(self.config))
         if os.path.isabs(output_path):
             p = Path(output_path)
-            stem = p.name
+            stem = _escape_outtmpl_literal(p.name)
             outtmpl_rel = f"{stem}/{stem}.%(ext)s"
             paths_home = str(p.parent)
         else:
-            stem = Path(output_path).name
+            stem = _escape_outtmpl_literal(Path(output_path).name)
             parent = Path(output_path).parent
             if str(parent) in (".", ""):
                 outtmpl_rel = f"{stem}/{stem}.%(ext)s"
             else:
-                outtmpl_rel = f"{parent.as_posix()}/{stem}/{stem}.%(ext)s"
+                parent_rel = _escape_outtmpl_literal(parent.as_posix())
+                outtmpl_rel = f"{parent_rel}/{stem}/{stem}.%(ext)s"
             paths_home = home_dir
         write_ytdlp_sidecars = self.config.get_bool(
             "download.ytdlp_sidecars", default=False
         )
         opts = {
             "outtmpl": outtmpl_rel,
-            "restrictfilenames": self.config.get("RESTRICT_FILENAMES", "true").lower()
-            == "true",
+            "restrictfilenames": resolve_restrict_filenames(self.config),
             "paths": {"home": paths_home, "temp": temp_dir},
             # Metadata
             "embedmetadata": True,
@@ -268,10 +278,12 @@ class MediaDownloader:
 
         # Overwrite behavior
         force_overwrites = (
-            self.config.get("FORCE_OVERWRITES", "false").lower() == "true"
+            overwrite or self.config.get("FORCE_OVERWRITES", "false").lower() == "true"
         )
         if not force_overwrites:
             opts["noverwrites"] = True
+        else:
+            opts["overwrites"] = True
 
         # Add progress hook if provided
         if progress_hook:
@@ -397,6 +409,7 @@ class MediaDownloader:
         flac_flag: bool = False,
         video_enabled_override: bool = False,
         progress_callback: Optional[Callable] = None,
+        overwrite: bool = False,
     ) -> Tuple[bool, Optional[str], Optional[str]]:
         """
         Download and convert media.
@@ -408,6 +421,7 @@ class MediaDownloader:
             video_format: Video format (optional)
             flac_flag: True if --flac flag was used
             progress_callback: Optional callback for progress updates
+            overwrite: Force overwriting existing files for this run
 
         Returns:
             Tuple of (success, file_path, error_message)
@@ -421,6 +435,7 @@ class MediaDownloader:
             flac_flag=flac_flag,
             video_enabled_override=video_enabled_override,
             progress_hook=self._create_progress_hook(progress_callback),
+            overwrite=overwrite,
         )
 
         downloaded_files = []

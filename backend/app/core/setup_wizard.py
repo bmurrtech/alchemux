@@ -21,11 +21,15 @@ from app.core.config_manager import (
     write_config_pointer,
     read_config_pointer,
     get_default_output_dir,
+    get_fallback_downloads_dir,
 )
 from app.core.logger import setup_logger
 from app.core.eula import EULAManager, is_packaged_build
 from app.utils.file_utils import validate_output_path
-from app.utils.deps import prompt_ffmpeg_until_ready, check_media_deps
+from app.utils.deps import (
+    check_media_deps,
+    prompt_ffmpeg_until_ready,
+)
 
 if TYPE_CHECKING:
     from app.cli.output import ArcaneConsole
@@ -51,11 +55,11 @@ def mask_secret(secret: str, show_chars: int = 4) -> str:
 
 
 def get_os_example_paths() -> list:
-    """Example paths for output directory (user content root under Downloads)."""
+    """Example paths for output directory (OS media folder + Downloads fallback)."""
     default = get_default_output_dir()
     if sys.platform == "win32":
-        return [str(default), "~\\Downloads\\Alchemux", ".\\downloads"]
-    return [str(default), "~/Downloads/Alchemux", "./downloads"]
+        return [str(default), "~\\Downloads", "~\\Downloads\\Alchemux"]
+    return [str(default), "~/Downloads", "~/Downloads/Alchemux"]
 
 
 def validate_path(path: str) -> Tuple[bool, Optional[str]]:
@@ -482,29 +486,32 @@ def interactive_setup_refresh(config: ConfigManager) -> bool:
             + ("enabled" if auto_open_ans else "disabled")
         )
 
-    # Output directory: user content root (default OS Downloads/Alchemux)
+    # Output directory: OS-dynamic default (~/Movies on macOS, ~/Videos on Linux/Windows)
+    # with Y/n confirmation and ~/Downloads suggested when the user selects No.
     default_path = str(get_default_output_dir())
+    fallback_downloads = str(get_fallback_downloads_dir())
     current_path = config.get("paths.output_dir") or default_path
     rich_console.print(
         f"\n[bold]Choose a download location[/bold] [dim](current: {current_path})[/dim]"
     )
     rich_console.print(f"  Default: [cyan]{default_path}[/cyan]")
-    path_choice = select(
-        message="Output directory",
-        choices=[
-            ("default", f"[Y] Use default ({default_path})"),
-            ("custom", "[C] Choose another location"),
-        ],
-        default="default",
+    use_default = confirm(
+        f"Use default download location ({default_path})?",
+        default=True,
     )
-    if path_choice == "custom":
+    if use_default is True:
+        expanded = os.path.abspath(os.path.expanduser(default_path))
+        Path(expanded).mkdir(parents=True, exist_ok=True)
+        config.set("paths.output_dir", expanded)
+        rich_console.print(f"  [green]✓[/green] Using default: {expanded}")
+    elif use_default is False:
         example_paths = get_os_example_paths()
         rich_console.print("  [dim]Example paths:[/dim]")
         for ex_path in example_paths:
             rich_console.print(f"    - {ex_path}")
         new_path = filepath(
             message="Enter output directory",
-            default=current_path,
+            default=fallback_downloads,
             only_directories=True,
             validate=lambda s: not s.strip() or validate_path(s)[0],
             invalid_message="Invalid path",
@@ -540,10 +547,7 @@ def interactive_setup_refresh(config: ConfigManager) -> bool:
         else:
             rich_console.print(f"  [dim]Keeping current: {current_path}[/dim]")
     else:
-        expanded = os.path.abspath(os.path.expanduser(default_path))
-        Path(expanded).mkdir(parents=True, exist_ok=True)
-        config.set("paths.output_dir", expanded)
-        rich_console.print(f"  [green]✓[/green] Using default: {expanded}")
+        rich_console.print(f"  [dim]Keeping current: {current_path}[/dim]")
 
     # Audio format: confirm then checkbox (PRD6)
     current_audio = config.get("media.audio.format", "flac")
@@ -765,6 +769,10 @@ def interactive_setup_refresh(config: ConfigManager) -> bool:
         config.set("storage.keep_local_copy", "true")
         rich_console.print("  [green]>[/green] Using local storage")
 
+    # Local AI selection and optional model/runtime download is the final
+    # interactive stage before setup completion (no additional questions after).
+    _configure_local_ai_setup(config)
+
     # Ensure config.toml has full example content - merge example with current config
     if config.toml_example_path.exists() and config.toml_path.exists():
         from app.core.toml_config import read_toml, write_toml
@@ -832,7 +840,7 @@ def interactive_setup_refresh(config: ConfigManager) -> bool:
             f"  [dim]-[/dim] Arcane mode: {'enabled' if arcane_mode == 'true' else 'disabled'}\n\n"
             f"[bold]Useful commands:[/bold]\n"
             f"  [cyan]alchemux config show[/cyan]   - View all settings\n"
-            f"  [cyan]alchemux config doctor[/cyan] - Run diagnostics\n"
+            f"  [cyan]alchemux doctor[/cyan]        - Run diagnostics\n"
             f"  [cyan]alchemux config mv[/cyan] [path] - Relocate config (interactive path if omitted)\n"
             f"  [cyan]alchemux setup s3[/cyan]      - Configure S3 storage\n"
             f"  [cyan]alchemux setup gcp[/cyan]     - Configure GCP storage",
@@ -840,6 +848,47 @@ def interactive_setup_refresh(config: ConfigManager) -> bool:
             border_style="green",
             padding=(0, 1),
         )
+    )
+
+    if config.get_bool("local_ai.auto_summarize", default=False):
+        from app.core.local_ai_config import default_local_ai_root_dir
+        from app.core.runtime_manager import (
+            INSTALL_LLAMA_URL,
+            describe_runtime_status,
+            detect_llama_install_command,
+            detect_llama_upgrade_command,
+        )
+
+        llama_st = describe_runtime_status(default_local_ai_root_dir(), "llama")
+        if llama_st.binary is None or not llama_st.compatible:
+            rich_console.print(
+                "\n[bold yellow]Next step for local summarization:[/bold yellow]"
+            )
+            if llama_st.source == "incompatible":
+                upgrade_cmd = detect_llama_upgrade_command()
+                rich_console.print(
+                    f"  Upgrade llama.cpp so `llama-cli` supports required flags:\n"
+                    f"    [cyan]{upgrade_cmd}[/cyan]\n"
+                    f"  More options: {INSTALL_LLAMA_URL}"
+                )
+            elif llama_st.source == "invalid-override":
+                rich_console.print(
+                    f"  Fix ALCHEMUX_LLAMA_BIN: {llama_st.detail}\n"
+                    f"  More options: {INSTALL_LLAMA_URL}"
+                )
+            else:
+                install_cmd = detect_llama_install_command()
+                rich_console.print(
+                    f"  Install llama.cpp so `llama-cli` is on your PATH:\n"
+                    f"    [cyan]{install_cmd}[/cyan]\n"
+                    f"  More options: {INSTALL_LLAMA_URL}"
+                )
+            rich_console.print(
+                "  Then run [cyan]alchemux doctor[/cyan] to verify summarization is ready."
+            )
+
+    rich_console.print(
+        '\n[bold green]Setup is ready![/bold green] Run [cyan]amx "<URL>"[/cyan] to try it now!\n'
     )
 
     return True
@@ -878,6 +927,359 @@ def interactive_setup_minimal(config: ConfigManager) -> bool:
     if not config.get("paths.output_dir"):
         config.set("paths.output_dir", str(get_default_output_dir()))
 
+    return True
+
+
+def _configure_local_ai_setup(config: ConfigManager) -> None:
+    """Hardware-tiered local AI setup flow (PRD 0003)."""
+    from app.core.summary_prompt import install_summary_prompt
+
+    install_summary_prompt(config.toml_path.parent)
+    from app.core.hardware import (
+        format_hardware_line,
+        pick_tier,
+        probe_hardware_preinstall,
+        summary_fits_gpu,
+    )
+    from app.core.local_ai_config import (
+        DEFAULT_DIARIZER_MODEL,
+        DEFAULT_HARDWARE,
+        DEFAULT_LANGUAGE,
+        DEFAULT_SPEAKER_MODE,
+        DEFAULT_STT_MODEL,
+        DEFAULT_SUMMARY_MODEL,
+        DEFAULT_VAD_MODEL,
+        format_byte_size,
+        suggest_summary_max_tokens,
+    )
+    from app.core.model_registry import (
+        get_model,
+        is_30b_stt_model,
+        model_total_bytes,
+    )
+    from app.core.runtime_manager import (
+        preferred_backend_for_hardware,
+        select_runtime_artifact,
+    )
+    from app.core.toml_config import read_toml, write_toml
+
+    hw = probe_hardware_preinstall(config.get("local_ai.hardware") or DEFAULT_HARDWARE)
+    rich_console.print(f"\n[bold cyan]{format_hardware_line(hw)}[/bold cyan]")
+
+    enable_stt = confirm(
+        "Enable private, local AI transcription of media?",
+        default=True,
+    )
+    tom = read_toml(config.toml_path) if config.toml_path.exists() else {}
+    if "local_ai" not in tom or not isinstance(tom.get("local_ai"), dict):
+        tom["local_ai"] = {}
+
+    sum_bytes = model_total_bytes(DEFAULT_SUMMARY_MODEL)
+    suggested_max_tokens = suggest_summary_max_tokens(hw, sum_bytes)
+
+    if enable_stt is not True:
+        tom["local_ai"]["auto_transcribe"] = False
+        tom["local_ai"]["auto_summarize"] = False
+        tom["local_ai"].setdefault("diarize", True)
+        tom["local_ai"].setdefault("speaker_mode", DEFAULT_SPEAKER_MODE)
+        tom["local_ai"].setdefault("save_speaker_timeline", True)
+        tom["local_ai"].setdefault("caption_speaker_prefix", False)
+        tom["local_ai"].setdefault("hardware", DEFAULT_HARDWARE)
+        tom["local_ai"].setdefault("stt_model", DEFAULT_STT_MODEL)
+        tom["local_ai"].setdefault("summary_model", DEFAULT_SUMMARY_MODEL)
+        tom["local_ai"].setdefault("summary_max_tokens", suggested_max_tokens)
+        tom["local_ai"].setdefault("language", DEFAULT_LANGUAGE)
+        tom["local_ai"].setdefault("translate_to", "")
+        tom["local_ai"].setdefault("model_store", "")
+        write_toml(config.toml_path, tom)
+        config._toml_cache = None
+        rich_console.print("  [dim]Local STT disabled[/dim]")
+        return
+
+    spec_30b = get_model("nemotron-3.5-transcribe-30b")
+    enc_bytes = sum(int(sc.get("size") or 0) for sc in spec_30b.get("sidecars") or [])
+    dec_bytes = int(spec_30b.get("size") or 0)
+    tier = pick_tier(hw, decoder_bytes=dec_bytes, encoder_bytes=enc_bytes)
+
+    stt_model = DEFAULT_STT_MODEL
+    if tier in ("A_30B_resident", "B_30B_offload"):
+        total_30b = format_byte_size(model_total_bytes("nemotron-3.5-transcribe-30b"))
+        use_30b = confirm(
+            f"Use 30B for better speaker labels? Longer processing. ({total_30b} download)",
+            default=False,
+        )
+        if use_30b is True:
+            stt_model = "nemotron-3.5-transcribe-30b"
+
+    diarize = (
+        confirm(
+            "Enable diarization (Speaker 1 / Speaker 2)?",
+            default=True,
+        )
+        is True
+    )
+
+    pin_english = confirm(
+        "Pin English as source language? (No = Auto-detect)",
+        default=False,
+    )
+    language = "en" if pin_english is True else "auto"
+
+    sum_fits = summary_fits_gpu(hw, sum_bytes)
+    if sum_fits:
+        sum_prompt = "Enable local summarization?"
+    else:
+        sum_prompt = (
+            "Enable local summarization? (optional; not recommended on this hardware)"
+        )
+    enable_summary = confirm(sum_prompt, default=False) is True
+    if enable_summary:
+        from app.core.local_ai_config import default_local_ai_root_dir
+        from app.core.runtime_manager import describe_runtime_status
+
+        llama_st = describe_runtime_status(default_local_ai_root_dir(), "llama")
+        if llama_st.binary is None or not llama_st.compatible:
+            status_label = (
+                "needs an upgrade"
+                if llama_st.source == "incompatible"
+                else (
+                    "has an invalid ALCHEMUX_LLAMA_BIN override"
+                    if llama_st.source == "invalid-override"
+                    else "was not found on PATH"
+                )
+            )
+            rich_console.print(
+                f"  [yellow]![/yellow] llama-cli {status_label}; "
+                "install instructions will be shown at the end of setup."
+            )
+    summary_model = DEFAULT_SUMMARY_MODEL
+
+    tom["local_ai"]["auto_transcribe"] = True
+    tom["local_ai"]["auto_summarize"] = bool(enable_summary)
+    tom["local_ai"]["diarize"] = bool(diarize)
+    tom["local_ai"].setdefault("speaker_mode", DEFAULT_SPEAKER_MODE)
+    tom["local_ai"].setdefault("save_speaker_timeline", True)
+    tom["local_ai"].setdefault("caption_speaker_prefix", False)
+    tom["local_ai"].setdefault("hardware", DEFAULT_HARDWARE)
+    tom["local_ai"]["stt_model"] = stt_model
+    tom["local_ai"]["summary_model"] = summary_model
+    if enable_summary:
+        tom["local_ai"]["summary_max_tokens"] = suggested_max_tokens
+    else:
+        tom["local_ai"].setdefault("summary_max_tokens", suggested_max_tokens)
+    tom["local_ai"]["language"] = language
+    tom["local_ai"].setdefault("translate_to", "")
+    tom["local_ai"].setdefault("model_store", "")
+    write_toml(config.toml_path, tom)
+    config._toml_cache = None
+
+    backend = preferred_backend_for_hardware(hw.backend)
+    audiocpp_art = select_runtime_artifact(engine="audiocpp", backend=backend)
+    manifest_lines = [
+        f"audio.cpp runtime ({audiocpp_art['target']}, {format_byte_size(int(audiocpp_art['size']))})",
+        f"{stt_model} ({format_byte_size(model_total_bytes(stt_model))})",
+    ]
+    if diarize and not is_30b_stt_model(stt_model):
+        manifest_lines.append(
+            f"{DEFAULT_DIARIZER_MODEL} ({format_byte_size(model_total_bytes(DEFAULT_DIARIZER_MODEL))})"
+        )
+    manifest_lines.append(
+        f"{DEFAULT_VAD_MODEL} ({format_byte_size(model_total_bytes(DEFAULT_VAD_MODEL))}, if not bundled)"
+    )
+    if enable_summary:
+        manifest_lines.append(
+            f"{summary_model} ({format_byte_size(model_total_bytes(summary_model))})"
+        )
+
+    rich_console.print("\n  [bold]Download manifest:[/bold]")
+    for line in manifest_lines:
+        rich_console.print(f"    - {line}")
+
+    download_now = confirm(
+        "Download selected audio.cpp runtime and models now?",
+        default=True,
+    )
+    if download_now is True:
+        _download_selected_local_ai_assets(
+            stt_model=stt_model,
+            summary_model=summary_model if enable_summary else "",
+            diarize=diarize,
+            hardware=str(tom["local_ai"].get("hardware") or DEFAULT_HARDWARE),
+            custom_store=str(tom["local_ai"].get("model_store") or ""),
+        )
+
+
+def _download_selected_local_ai_assets(
+    *,
+    stt_model: str,
+    summary_model: str,
+    diarize: bool = True,
+    hardware: str = "auto",
+    custom_store: str = "",
+) -> bool:
+    """Download/verify selected runtimes and models into the OS-dynamic app data dir.
+
+    Returns True when all requested runtimes and models are ready, False otherwise.
+    """
+    from app.core.hardware import probe_hardware_preinstall
+    from app.core.local_ai_config import (
+        DEFAULT_DIARIZER_MODEL,
+        DEFAULT_VAD_MODEL,
+        default_local_ai_root_dir,
+        default_models_dir,
+        format_byte_size,
+    )
+    from app.core.model_download import download_many
+    from app.core.model_registry import get_model, is_30b_stt_model
+    from app.core.model_store import resolve_model_file
+    from app.core.runtime_manager import (
+        RuntimeInstallError,
+        describe_runtime_status,
+        find_bundled_silero_vad,
+        install_runtime_binary,
+        preferred_backend_for_hardware,
+    )
+
+    rt_root = default_local_ai_root_dir()
+    models_dir = default_models_dir()
+    models_dir.mkdir(parents=True, exist_ok=True)
+    hw = probe_hardware_preinstall(hardware)
+    backend = preferred_backend_for_hardware(hw.backend)
+    failures: list[str] = []
+
+    def _make_progress(label: str):
+        def _progress(done: int, total: Optional[int]) -> None:
+            if total:
+                pct = int(done * 100 / total)
+                rich_console.print(
+                    f"  {label}: {pct}% ({format_byte_size(done)} / {format_byte_size(total)})",
+                    end="\r",
+                )
+            else:
+                rich_console.print(
+                    f"  {label}: {format_byte_size(done)}",
+                    end="\r",
+                )
+
+        return _progress
+
+    engines = ["audiocpp"]
+
+    audiocpp_binary: Optional[Path] = None
+    for engine in engines:
+        rich_console.print(f"  Checking/installing {engine} runtime...")
+        try:
+            binary = install_runtime_binary(
+                rt_root,
+                engine,
+                backend=backend,
+                progress=_make_progress(f"{engine} runtime"),
+            )
+            if engine == "audiocpp":
+                audiocpp_binary = binary
+            rich_console.print(f"\n  [green]✓[/green] {engine} runtime ready: {binary}")
+        except RuntimeInstallError as exc:
+            rich_console.print(
+                f"\n  [yellow]![/yellow] {engine} runtime unavailable: {exc}"
+            )
+            failures.append(f"{engine} runtime: {exc}")
+
+    if summary_model:
+        llama_st = describe_runtime_status(rt_root, "llama", backend=backend)
+        if llama_st.binary is None or not llama_st.compatible:
+            rich_console.print(
+                f"  [yellow]![/yellow] llama-cli prerequisite not ready: {llama_st.detail}"
+            )
+
+    # Build download list strictly from answers (diarizer only when enabled on 0.6B).
+    model_ids: list[str] = [stt_model]
+    if diarize and not is_30b_stt_model(stt_model):
+        model_ids.append(DEFAULT_DIARIZER_MODEL)
+    if summary_model:
+        model_ids.append(summary_model)
+
+    downloads: list[dict] = []
+
+    def _queue_file(
+        label: str, filename: str, size: int, sha256: str, url: str
+    ) -> None:
+        existing = resolve_model_file(
+            filename=filename,
+            expected_size=size,
+            expected_sha256=sha256,
+            models_dir=models_dir,
+            custom_store=custom_store or None,
+        )
+        if existing is not None:
+            rich_console.print(f"  [green]✓[/green] Reusing verified model: {existing}")
+            return
+        dest = models_dir / filename
+        rich_console.print(f"  Queued download: {label} ({format_byte_size(size)})")
+        downloads.append(
+            {
+                "label": label,
+                "url": url,
+                "dest": dest,
+                "sha256": sha256,
+                "progress": _make_progress(filename),
+            }
+        )
+
+    for model_id in model_ids:
+        if not model_id:
+            continue
+        spec = get_model(model_id)
+        _queue_file(
+            spec["label"],
+            spec["filename"],
+            int(spec.get("size") or 0),
+            str(spec.get("sha256") or ""),
+            str(spec["url"]),
+        )
+        for sc in spec.get("sidecars") or []:
+            _queue_file(
+                f"{model_id} sidecar ({sc['filename']})",
+                sc["filename"],
+                int(sc.get("size") or 0),
+                str(sc.get("sha256") or ""),
+                str(sc["url"]),
+            )
+
+    # Silero VAD fallback only when not bundled inside the installed runtime archive.
+    if audiocpp_binary is None or find_bundled_silero_vad(audiocpp_binary) is None:
+        vad_spec = get_model(DEFAULT_VAD_MODEL)
+        _queue_file(
+            vad_spec["label"],
+            vad_spec["filename"],
+            int(vad_spec.get("size") or 0),
+            str(vad_spec.get("sha256") or ""),
+            str(vad_spec["url"]),
+        )
+
+    if downloads:
+        try:
+            download_many(downloads)
+            rich_console.print()
+            for item in downloads:
+                rich_console.print(
+                    f"  [green]✓[/green] Downloaded and verified: {item['dest']}"
+                )
+        except Exception as exc:
+            rich_console.print(
+                f"\n  [yellow]![/yellow] Model download incomplete: {exc}"
+            )
+            failures.append(f"model download: {exc}")
+
+    if failures:
+        rich_console.print(
+            "  [yellow]![/yellow] Local AI setup finished with missing assets "
+            "(run `alchemux doctor` for status and repair)."
+        )
+        return False
+
+    rich_console.print(
+        f"  [green]✓[/green] Local AI runtimes and models ready under {rt_root}"
+    )
     return True
 
 

@@ -7,13 +7,19 @@ Used by setup (orchestrator loop) and doctor / runtime hints.
 
 from __future__ import annotations
 
+import re
 import shutil
+import subprocess
 import sys
 import webbrowser
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from app.utils.file_utils import find_ffmpeg_binary, find_ffprobe_binary
+
+# Recommended minimum FFmpeg version for security advisory checks (detect-only).
+MIN_RECOMMENDED_FFMPEG_VERSION: Tuple[int, int] = (6, 0)
+_FFMPEG_VERSION_RE = re.compile(r"ffmpeg version n?(\d+)\.(\d+)(?:\.(\d+))?")
 
 # Canonical install guide (GitHub; not a product marketing site)
 INSTALL_FFMPEG_URL = (
@@ -49,6 +55,50 @@ def check_media_deps() -> Tuple[DepStatus, DepStatus]:
 def media_deps_ok() -> bool:
     ffmpeg, ffprobe = check_media_deps()
     return ffmpeg.found and ffprobe.found
+
+
+def parse_ffmpeg_version(output: str) -> Optional[Tuple[int, int]]:
+    """Parse ``(major, minor)`` from ``ffmpeg -version`` output, or None."""
+    match = _FFMPEG_VERSION_RE.search(output or "")
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def get_ffmpeg_version(timeout: float = 5.0) -> Optional[Tuple[int, int]]:
+    """Detect installed system FFmpeg ``(major, minor)`` version (detect-only)."""
+    ffmpeg_path = find_ffmpeg_binary()
+    if not ffmpeg_path:
+        return None
+    try:
+        result = subprocess.run(
+            [str(ffmpeg_path), "-version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+        )
+        return parse_ffmpeg_version(result.stdout or result.stderr or "")
+    except Exception:
+        return None
+
+
+def check_ffmpeg_version_advisory(
+    version: Optional[Tuple[int, int]] = None,
+    *,
+    min_version: Tuple[int, int] = MIN_RECOMMENDED_FFMPEG_VERSION,
+) -> Optional[str]:
+    """Return an advisory string if detected FFmpeg is older than ``min_version``."""
+    detected = get_ffmpeg_version() if version is None else version
+    if detected is None:
+        return None
+    if detected < min_version:
+        return (
+            f"FFmpeg {detected[0]}.{detected[1]} is older than recommended "
+            f"{min_version[0]}.{min_version[1]}+ — update system FFmpeg for security fixes."
+        )
+    return None
 
 
 def _have(cmd: str) -> bool:
@@ -209,3 +259,12 @@ def prompt_ffmpeg_until_ready(console) -> bool:
         # ENTER or anything else → re-check
         console.print("\nChecking...")
         first = False
+
+
+def check_llama_cli() -> DepStatus:
+    """Detect optional system ``llama-cli`` (PATH or ``ALCHEMUX_LLAMA_BIN``) with flag check."""
+    from app.core.runtime_manager import describe_runtime_status
+
+    st = describe_runtime_status("", "llama")
+    ok = st.binary is not None and st.compatible
+    return DepStatus("llama-cli", ok, str(st.binary) if st.binary else None)

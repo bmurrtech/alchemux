@@ -6,7 +6,7 @@ batch-only pacing via yt-dlp sleep options. No report file by default.
 """
 
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 import typer
 
@@ -44,7 +44,32 @@ def _check_prerequisites() -> bool:
     return True
 
 
-def batch() -> None:
+def batch(
+    transcribe: bool = typer.Option(
+        False, "--transcribe", help="Run local STT for each item in this batch"
+    ),
+    no_transcribe: bool = typer.Option(
+        False, "--no-transcribe", help="Skip local STT and summary for this batch"
+    ),
+    no_summarize: bool = typer.Option(
+        False, "--no-summarize", help="Keep transcripts and skip summary for this batch"
+    ),
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        help="Overwrite existing output files without prompting for this batch",
+    ),
+    language: Optional[str] = typer.Option(
+        None,
+        "--language",
+        help="Source language hint for local STT for each item in this batch",
+    ),
+    translate_to: Optional[str] = typer.Option(
+        None,
+        "--translate-to",
+        help="Translate speech to target language (30B model only, 'en' in v1)",
+    ),
+) -> None:
     """
     Run batch transmutation: load URLs from files (TXT/CSV), paste, or playlist,
     then process each URL with the same pipeline. Delays between items are applied
@@ -68,10 +93,40 @@ def batch() -> None:
         )
         raise typer.Exit(code=1)
 
-    _run_batch_flow()
+    cli_overrides = {
+        "transcribe": bool(transcribe) if isinstance(transcribe, bool) else False,
+        "no_transcribe": (
+            bool(no_transcribe) if isinstance(no_transcribe, bool) else False
+        ),
+        "no_summarize": bool(no_summarize) if isinstance(no_summarize, bool) else False,
+        "overwrite": bool(overwrite) if isinstance(overwrite, bool) else False,
+        "language": language if isinstance(language, str) else None,
+        "translate_to": translate_to if isinstance(translate_to, str) else None,
+    }
+    if (
+        cli_overrides["language"] is not None
+        or cli_overrides["translate_to"] is not None
+    ):
+        from app.core.config_manager import ConfigManager
+        from app.core.local_ai_config import prefs_from_config
+
+        try:
+            prefs_from_config(
+                ConfigManager(),
+                transcribe_flag=cli_overrides["transcribe"],
+                no_transcribe_flag=cli_overrides["no_transcribe"],
+                no_summarize_flag=cli_overrides["no_summarize"],
+                ephemeral=False,
+                language_flag=cli_overrides["language"],
+                translate_to_flag=cli_overrides["translate_to"],
+            )
+        except ValueError as pref_exc:
+            typer.echo(str(pref_exc))
+            raise typer.Exit(code=2)
+    _run_batch_flow(cli_overrides=cli_overrides)
 
 
-def _run_batch_flow() -> None:
+def _run_batch_flow(cli_overrides: dict | None = None) -> None:
     """Interactive batch flow: source selection, URL collection, overrides, execution."""
     try:
         source = inquirer.select(
@@ -105,7 +160,14 @@ def _run_batch_flow() -> None:
     except typer.Exit as e:
         raise e
 
-    _run_batch_execution(urls, overrides)
+    merged = dict(overrides)
+    for key, val in (cli_overrides or {}).items():
+        if isinstance(val, str):
+            merged[key] = val
+        elif val:
+            merged[key] = True
+
+    _run_batch_execution(urls, merged)
 
 
 def _get_urls_from_files() -> List[str]:
@@ -346,6 +408,7 @@ def _run_batch_execution(urls: List[str], overrides: dict) -> None:
                     audio_format=None,
                     video_format=None,
                     flac=overrides.get("flac", False),
+                    video=overrides.get("video", False),
                     save_path=None,
                     local=overrides.get("local", False),
                     s3=overrides.get("s3", False),
@@ -353,6 +416,13 @@ def _run_batch_execution(urls: List[str], overrides: dict) -> None:
                     debug=overrides.get("debug", False),
                     verbose=overrides.get("verbose", False),
                     plain=overrides.get("plain", False),
+                    no_config=False,
+                    transcribe=bool(overrides.get("transcribe", False)),
+                    no_transcribe=bool(overrides.get("no_transcribe", False)),
+                    no_summarize=bool(overrides.get("no_summarize", False)),
+                    overwrite=bool(overrides.get("overwrite", False)),
+                    language=overrides.get("language"),
+                    translate_to=overrides.get("translate_to"),
                 )
                 successes += 1
             except typer.Exit as e:

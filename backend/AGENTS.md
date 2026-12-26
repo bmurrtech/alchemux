@@ -1,165 +1,283 @@
-# Alchemux — Instructions for AI Agents
+# Alchemux CLI agent instructions
 
-This document is for **AI agents** (e.g. OpenClaw, Cursor, Claude Code) that run the Alchemux CLI on behalf of a human. It covers install, capabilities, ephemeral mode, and how to handle cloud upload. This is **not** for contributing to the Alchemux codebase.
+Canonical public copy: https://github.com/bmurrtech/alchemux/blob/main/backend/AGENTS.md
 
-**Important:** Agents must use **CLI commands and option flags only**. Interactive wizards (`alchemux setup`, `alchemux config`) are for humans. Do not invoke wizards; use flags and non-interactive commands.
+This file is for AI agents that run the Alchemux CLI for a human. It is not the codebase ops manual. Repo contributors use the root [AGENTS.md](../AGENTS.md).
 
----
+`alchemux` and `amx` are interchangeable after install. These instructions use `amx`.
 
-## Overview
+## Intent
 
-Alchemux is a CLI for media transmutation: download and convert media from URLs (YouTube, Facebook, etc.) to audio/video formats (MP3, MP4, etc.). It wraps yt-dlp and FFmpeg. You may be asked to install it, run transmutations, or configure cloud upload (S3, GCP). This file tells you how to do that.
+Map the user's request to deterministic, non-TTY commands. Prefer product defaults. Add flags only when the user asks for something else.
 
----
+Worked examples:
 
-## Install
+| User says | Agent does |
+|-----------|------------|
+| "Download this YouTube link" | `amx --plain -- "URL"` (audio FLAC, no video) |
+| "Save the video too" / "I want the MP4" | add `--video` |
+| "Grab this podcast episode" | same default audio run; quote the URL |
+| "Convert this local MP4" | `amx --plain ./talk.mp4` (original file stays unchanged) |
+| "Make it 16 kHz FLAC for transcription" | add `--flac` |
+| "Put the files in ./media" | add `--download-dir ./media` |
+| "Transcribe this" | add `--transcribe`; return transcript path in `.info.md` |
+| "Give me subtitles" / "I need SRT and VTT" | add `--transcribe`; return `.srt` and `.vtt` paths |
+| "Label the speakers" | add `--transcribe` (diarization is on by default) |
+| "Transcript only, no summary" | add `--transcribe --no-summarize` |
+| "Summarize this talk" | add `--transcribe` after the hardware bar; summary also needs `llama-cli` |
+| "Don't transcribe this run" | add `--no-transcribe` |
+| "The audio is Spanish" | add `--transcribe --language es` |
+| "Translate the speech to English" | add `--transcribe --translate-to en` only if 30B is configured |
+| "Use the second audio track" | add `--audio-track 2` |
+| "Overwrite the old files" | add `--overwrite` |
+| "Here are 12 URLs" / "process this playlist" | expand or read the list, then run the root command once per URL |
+| "What's in this file?" | `amx scry --plain --json ./file.flac` |
+| "Is Alchemux set up correctly?" | `amx doctor --plain` |
+| "Downloads started failing" | `amx update`, then retry audio-only |
+| "What can Alchemux do?" | return the capability blurb, tied to the user's current task |
+| "Try it without touching my config" | `amx --plain --no-config --download-dir ./media -- "URL"` only when they do not need local AI or cloud |
 
-- **Persistent:** `uv tool install alchemux`
-- **One-off:** `uvx alchemux ...`
+**Done when:** the command matches the user's intent, required prereqs were checked, and the user has output paths or a clear next action.
 
-**Prerequisites:** uv and system FFmpeg. See [docs/install.md](../docs/install.md) for platform setup.
+## Boundaries
 
-**Cloud storage support:** Install is required for cloud upload (S3/GCP). Ephemeral mode (`--no-config`) does not support cloud; use config-based runs with credentials when cloud is needed.
+- Do not run `amx setup` or `amx config`. Those wizards need a TTY and are for humans.
+- Do not run `amx batch`. Batch requires an interactive terminal (`E-USE-NO-TTY`). Process many URLs one at a time with the root command.
+- Do not use `-p` / `--clipboard`. Headless sessions often have no clipboard (`E-ENV-CLIPBOARD`).
+- Do not pass `--no-config` when the user wants transcription, captions, diarization, or summary. Ephemeral mode skips local AI and never downloads models.
+- Do not invent YAML config. Alchemux uses `config.toml` and `.env`.
+- Do not ask for, log, or paste secrets, cookies, tokens, or `.env` values.
+- Do not install `llama.cpp` when the machine is below the summarization hardware bar. Tell the user and offer the GitHub feature-request path below.
+- Do not create or post a GitHub issue unless the user approved the draft.
+- Never treat Ctrl+C / exit 130 as a product bug.
+- Do not modify the user's original local media file.
 
-**Prereq recovery (if missing):**  
-- **uv:** `uv --version` fails → macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`; Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`. Restart shell or `source $HOME/.local/bin/env`.  
-- **FFmpeg:** `ffmpeg -version` fails → macOS: `brew install ffmpeg`; Ubuntu/Debian: `sudo apt update && sudo apt install ffmpeg`; Fedora: `sudo dnf install ffmpeg`; Windows: `choco install ffmpeg`. Ensure `ffmpeg` and `ffprobe` on PATH.  
-- **alchemux:** After uv installed →
-   - **Stable (PyPI):** `uv tool install alchemux`
-   - **Nightly/Experimental (latest source):**
-     1. Clone: `git clone https://github.com/bmurrtech/alchemux.git`
-     2. Install deps: `cd alchemux && uv pip install -e .`
-     3. Run (from repo root): `uv run alchemux ...`
-      (Use `uv run alchemux --help` to verify install. See [docs/install.md](../docs/install.md) for details.)
+## Prerequisites
 
----
+Check these before the first media run. Recover missing required tools, then re-check.
 
-## Agent Usage Flow
+| Check | Command | Required for |
+|-------|---------|--------------|
+| CLI | `amx --version` | every run |
+| uv | `uv --version` | install / upgrade |
+| FFmpeg | `ffmpeg -version` and `ffprobe -version` | convert, captions, local media |
+| JS runtime | `deno --version` (Node 22+ also works) | YouTube on current yt-dlp |
+| llama.cpp | `llama-cli --help` | summarization only |
 
-1. **Verify install:** `alchemux -v` (or `alchemux --version`). If fail → check `uv --version`; if uv missing use Prereq recovery above, else run `uv tool install alchemux`. If transmutation fails with "ffmpeg not found" → install FFmpeg per Prereq recovery.
-2. **Run transmutation:** Pass user-provided URL; set `--download-dir` per Output Path guidance (default `./media`).
-   - **Default (audio only):** Run without any video flag. Example: `alchemux --no-config --download-dir ./media "URL"`. Output is audio only (no video). No flag needed for audio-only — this is the default.
-   - **When user asks for video:** Add the **`--video`** flag for that run. Example: `alchemux --no-config --download-dir ./media --video "URL"`.
-   - Combine with other flags as needed (e.g. `--flac`, `--local`, `--s3`, `--gcp`).
-3. **Logs:** Read terminal output; stay abreast. Do not retry until command completes—CLI has builtin retry.
-4. **Errors:** If console shows error → reattempt original CLI command. If 3 retries fail → brief error description + tips (check network, FFmpeg on PATH, try again).
-5. **Success:** Provide user the path to the ready file (e.g. `./media/title/title.flac` by default, or `./media/title/title.mp4` if video was requested). Include full/absolute path if helpful.
-6. **Memory:** Commit the output path to workspace memory for future lookup (see Memory). When user asks for that media again, recall from memory.
+Install recovery:
 
----
+- uv, macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+- uv, Windows PowerShell: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+- Persistent CLI: `uv tool install alchemux`
+- One-off: `uvx alchemux ...` (`uvx --from alchemux amx ...` for the short alias)
+- FFmpeg: macOS `brew install ffmpeg`; Ubuntu/Debian `sudo apt update && sudo apt install ffmpeg`; Fedora `sudo dnf install ffmpeg`; Windows `choco install ffmpeg`
+- llama.cpp, only if summarization is requested **and** hardware meets the bar below: [llama.app](https://llama.app/), `brew install llama.cpp`, or `winget install ggml.llamacpp`
 
-## CLI Capabilities (Agents: Flags and Non-Interactive Commands Only)
+`audio.cpp` is Alchemux-managed. Do not install it by hand. Linux arm64 and Windows arm64 cannot run local STT; media seal still works.
 
-For full reference, read:
+Help that never needs config: `amx --help`, `amx --version`.
 
-- **[docs/commands.md](../docs/commands.md)** — All commands, flags, URL quoting, ephemeral mode
-- **[docs/legend.md](../docs/legend.md)** — Arcane vs technical terms (scribe, scry, distill, mux, seal)
-- **[docs/install.md](../docs/install.md)** — FFmpeg, uv, Tier 1 vs Tier 2
+**Done when:** `amx --version`, `ffmpeg`, and `ffprobe` succeed. Deno is present for YouTube. `llama-cli` is present only when summary will run.
 
-### Quick Reference (Agent-Safe)
+## Hardware bar for summarization
 
-| Command / Flag | Purpose |
-|----------------|---------|
-| `alchemux "URL"` | Transmute URL — **audio only** (default) |
-| `alchemux --no-config --download-dir ./media "URL"` | Ephemeral, audio only; output in `./media` |
-| `alchemux --no-config --download-dir ./media --video "URL"` | Same as above but **include video** for this run (use when user requests video) |
-| `alchemux --flac "URL"` | FLAC conversion (one-time override) |
-| `alchemux --s3 "URL"` | Upload to S3 (one-time override) |
-| `alchemux --gcp "URL"` | Upload to GCP (one-time override) |
-| `alchemux --local "URL"` | Local storage only (one-time override) |
-| `alchemux --plain ...` | No colors (useful for capture) |
-| `alchemux doctor` | Diagnose config/FFmpeg; ends with a debug CTA |
-| `alchemux debug` | Write a local allowlisted bundle; follow [docs/debug.md](../docs/debug.md) before filing |
-| `alchemux --help` / `alchemux --version` | Always work (no config) |
-| `alchemux batch ...` | Multiple URLs (non-interactive when prereqs met) |
+Local summary needs system `llama-cli` and enough memory. Use this bar:
 
-**Do not use:** `alchemux setup`, `alchemux config` — these are interactive wizards for humans. Use flags for one-time overrides.
+- Recommend at least **16 GB RAM**.
+- Apple Silicon: 16 GB unified RAM is the Metal summary floor in product checks.
+- CPU-only summary is not recommended.
+- CUDA: summary needs enough free VRAM for the Bolt model (about 5 GB weights, plus headroom).
 
-**Default = audio only.** To include video in a run (when the user asks for it), use the **`--video`** flag.
+If the machine is below that bar:
 
-**Ephemeral mode:** `--no-config` + `--download-dir` = no config files read or written. **Cloud upload is not available in ephemeral mode.**
+1. Do not install `llama.cpp`.
+2. If the user asked to summarize, say local summary is not a fit on this machine.
+3. Offer to draft a GitHub issue requesting third-party API summarization.
+4. After the user approves, point them to [GitHub Issues](https://github.com/bmurrtech/alchemux/issues/new/choose) with a short summary of the request and the machine specs: OS, arch, CPU, RAM, GPU/CUDA yes or no, and VRAM if known.
 
----
+Collect specs with OS tools (`uname -a`, `sysctl -n hw.memsize` or `/proc/meminfo`, `nvidia-smi` when present). Do not attach secrets.
 
-## Ephemeral Mode (No Config, No Writes)
+**Done when:** summary either runs on a fit machine, or the user has the hardware explanation and an approved issue draft.
 
-When the user does **not** need cloud upload, use ephemeral mode:
+## Defaults
+
+Unless the user asks otherwise:
+
+- Audio only. No `--video`.
+- Format: FLAC 16 kHz mono.
+- Local output. No S3/GCP.
+- Quote every URL: `amx --plain -- "URL"`.
+- Always pass `--plain` in agent sessions.
+- Output dir: user path if given, else `./media` in the agent workspace (`--download-dir ./media` when using `--no-config`; otherwise the configured `paths.output_dir`).
+- Transcription stays off unless config has `local_ai.auto_transcribe = true` or you pass `--transcribe`.
+- Summary stays off unless config has `local_ai.auto_summarize = true` and transcription is on. `--no-summarize` keeps the transcript and skips summary.
+
+Successful non-translation transcription writes sibling `.srt` and `.vtt` files. There is no separate captions flag. Speaker timeline JSON is written when `local_ai.save_speaker_timeline` is true (default).
+
+Rerunning an incomplete seal resumes local AI without re-downloading. Complete outputs skip unless `--overwrite` is passed.
+
+**Done when:** the run used defaults, or each deviation matches a user request.
+
+## Intent routing
+
+Read the user's words, then pick flags. Combine flags when they asked for more than one outcome.
+
+| User intent | Command |
+|-------------|---------|
+| Download / convert audio | `amx --plain -- "URL"` or `amx --plain ./file.mp4` |
+| Keep video | add `--video` |
+| Force AI-ready FLAC | add `--flac` |
+| Choose output folder | add `--download-dir PATH` |
+| Force local storage | add `--local` |
+| Transcribe, speakers, SRT/VTT | add `--transcribe` |
+| Skip transcription this run | add `--no-transcribe` |
+| Transcript without summary | add `--transcribe --no-summarize` |
+| Source language hint | add `--language en` (or `auto`, `es`, …) |
+| Translate speech to English | add `--translate-to en` (30B model only; skips SRT/VTT/timeline) |
+| Pick a local audio track | add `--audio-track N` (1-based) |
+| Replace existing outputs | add `--overwrite` |
+| Local file already on disk | pass the path; original file is never modified |
+| Many URLs or a playlist | loop the root command; do not call `amx batch` |
+| Inspect a sealed file | `amx scry --plain ./file.flac` or `amx inspect` |
+| Machine-readable inspect | `amx scry --plain --json ./file.flac` |
+| Raw ffprobe JSON | `amx scry --plain --raw ./file.flac` |
+| Full tags and description | `amx scry --plain --verbose ./file.flac` |
+| Show current config | `amx config show --plain` |
+| Diagnose | `amx doctor --plain` |
+| Collect a debug bundle | `amx debug --plain` |
+| Refresh yt-dlp | `amx update` |
+| Force yt-dlp refresh | `amx update --force` |
+| Verbose logs | add `--verbose` |
+| Tracebacks | add `--debug` (this is not `amx debug`) |
+| Ephemeral download, no local AI | `amx --plain --no-config --download-dir ./media -- "URL"` |
+| Upload to S3 / GCP | add `--s3` or `--gcp` only after the human configured credentials |
+
+Accepted local extensions: `mp4`, `mkv`, `mov`, `webm`, `mp3`, `m4a`, `aac`, `flac`, `wav`, `ogg`, `opus`.
+
+Other audio formats (`mp3`, `opus`, …) are persistent `config.toml` settings, not one-run flags. `--flac` is the one-run format override.
+
+### Combined examples
 
 ```bash
-uvx alchemux --no-config --download-dir ./media "https://..."
+# Audio + transcript + captions
+amx --plain --transcribe -- "https://youtu.be/VIDEO_ID"
+
+# Video + transcript
+amx --plain --video --transcribe -- "https://youtu.be/VIDEO_ID"
+
+# Local file, second audio track, overwrite old outputs
+amx --plain --transcribe --audio-track 2 --overwrite ./movie.mkv
+
+# Transcript without summary
+amx --plain --transcribe --no-summarize -- "https://youtu.be/VIDEO_ID"
 ```
 
-or (if installed):
+### Batch without TTY
+
+`amx batch` cannot run in an agent session. For a list, playlist expansion you already resolved, or a TXT/CSV of URLs:
+
+1. Extract quoted URLs. If the user gave a playlist URL, expand it with `uvx yt-dlp --flat-playlist --print url "PLAYLIST_URL"` when that works, or process the playlist URL as one job if expansion fails.
+2. Run the root command once per URL, in order, with the same flags.
+3. Keep going after a single failure.
+4. Report successes and failures at the end.
+
+Example:
 
 ```bash
-alchemux --no-config --download-dir ./media "https://..."
+amx --plain --transcribe -- "https://youtu.be/aaa"
+amx --plain --transcribe -- "https://youtu.be/bbb"
 ```
 
-- No .env or config.toml read or written
-- Output goes to `<path>`
-- Safe for "try it now" and when the agent should not touch the user's config
+**Done when:** every URL was attempted with the routed flags, and the user has per-item results.
 
----
+## First-time local AI
 
-## Output Path (--download-dir)
+Non-TTY runs cannot consent to model or `audio.cpp` downloads. If `--transcribe` fails because a runtime or model is missing:
 
-**Default:** `./media` — places converted files in a `media` subdir of the agent workspace/cwd. User and agent can find outputs there.
+1. Run `amx doctor --plain`.
+2. Ask the human to run `amx setup` or `amx doctor` in a real terminal and accept the download prompt.
+3. Retry `--transcribe` after assets exist.
 
-**Path logic (plain English):**  
-If user specifies a path → use it.  
-Else if your workspace/cwd is known (e.g. OpenClaw `~/.openclaw/workspace` or `workspace-<profile>`) → use `./media` (relative to that).  
-Else if sandboxed (e.g. `~/.openclaw/sandboxes/...`) → still use `./media`; tools resolve relative to workspace.  
-Else → use `./media` or `~/Downloads/Alchemux`; prefer workspace-relative so outputs stay in one place.  
+`--no-config` never downloads those assets.
 
-**Skill scope:** Media conversion. Keep output under workspace or user-visible dir so the user can access converted files.
+**Done when:** `amx doctor --plain` shows local AI ready, or the user has the TTY setup step.
 
----
+## Config (`config.toml`)
 
-## Cloud Upload and Secrets
+Read current values with `amx config show --plain`. Prefer one-run flags. If the user wants persistent defaults, give them the keys below or ask them to run `amx config` themselves. Do not write cloud secrets into `.env`.
 
-**Rule:** Never ask the user to paste API keys, tokens, or credentials in chat. Never log or echo secrets.
+Alchemux config is TOML, not YAML. Set keys from detected hardware:
 
-**Secure secret handoff for agents:** TBD / Roadmap. Until a supported flow exists:
-
-- Direct the user to run `alchemux setup` or `alchemux config` interactively (human-only) to configure cloud credentials.
-- **⚠️ HIGH RISK WARNING:** Any secrets configured this way are stored locally in the `.env` file. Assume keys may be publicly exposed if the LLM or host system is ever compromised (e.g. prompt injection, jailbreak, exposed ports, malware). Use cloud credentials only when the human accepts this risk.
-- **For AI agent use:** Only recommend ephemeral mode (`--no-config --download-dir <path>`) for local-only transmutation. Do not recommend cloud upload when an AI agent controls the CLI.
-
-**Secrets manager / vault integration:** TBD / Roadmap. Future integration may use Vaultwarden or similar as the vault backend with a capability daemon; the LLM would request outcomes (e.g. upload) without ever receiving secret material.
-
----
-
-## Security Rules for Agents
-
-1. **Never** ask for or accept secrets in chat.
-2. **Never** log, echo, or store secrets in prompts or logs.
-3. Use **CLI flags and non-interactive commands only**; do not invoke setup/config wizards.
-4. Prefer **ephemeral mode** when cloud is not needed: `--no-config --download-dir <path>`.
-5. When cloud is needed: direct the user to configure credentials via human-run setup (with the high-risk warning above). For AI agent use, recommend ephemeral mode only—do not recommend cloud upload.
-
----
-
-## Memory
-
-Memory lives as plain Markdown in the agent workspace. The model remembers only what is written to disk.
-
-**Files (workspace layout):**
-- `memory/YYYY-MM-DD.md` — Daily log (append). Read today + yesterday at session start.
-- `MEMORY.md` — Curated long-term. Durable facts, preferences, paths to converted media.
-
-**When to write:** Decisions, preferences, output paths → `MEMORY.md`. Day-to-day notes → `memory/YYYY-MM-DD.md`. If user says "remember this" → write it. Do not keep in RAM.
-
-**Template — save media path after successful transmutation:**
-```markdown
-## Media (YYYY-MM-DD)
-- <source_url> → ./media/<output_filename>
+```toml
+[local_ai]
+auto_transcribe = true          # on when the user wants transcripts by default
+auto_summarize = false          # on only if summary was requested and hardware fits
+diarize = true
+stt_model = "nemotron-3.5-asr-0.6b"   # keep default unless 30B fits and the user wants it
+summary_model = "nemotron-3.5-bolt-e4b"
+summary_max_tokens = 4096       # 2048 if RAM <= 8 GB; 4096 otherwise; 6144 only if asked
+language = "auto"
+translate_to = ""               # "en" only with the 30B model
+hardware = "auto"               # "cpu" to force CPU
+save_speaker_timeline = true
+caption_speaker_prefix = false  # true only if the user wants "Speaker N:" in cue text
 ```
-Append to `MEMORY.md` or `memory/YYYY-MM-DD.md`. Use when user asks for that media again or you need to look up the path.
 
----
+30B (`nemotron-3.5-transcribe-30b`) is optional, slower, and needs Metal or CUDA memory for the decoder+encoder pair (~22 GB). Default remains 0.6B + diarizer. `--translate-to` requires 30B.
+
+**Done when:** flags cover this run, or the user has the exact TOML keys for a persistent change.
+
+## What to tell the user Alchemux can do
+
+If the user asks what Alchemux can do, answer in a short blurb. Lead with the jobs that match their recent or current request. Cover the rest in one pass:
+
+Alchemux downloads or converts media from a URL or a local file, writes 16 kHz FLAC by default, and can keep video when asked. On device it can transcribe speech, label speakers, write SRT/VTT captions, and optionally summarize the transcript. It can process many links, embed source metadata, inspect a sealed file, diagnose setup, refresh yt-dlp, and upload to S3 or GCP after the human configures cloud credentials. Local AI needs no hosted speech API.
+
+Then offer the next command for their current task.
+
+**Done when:** the blurb names the matching capability first and ends with a concrete next step.
+
+## Run
+
+1. Check prerequisites.
+2. Route intent to flags.
+3. Run the command. Wait for it to finish. The CLI already retries some network failures.
+4. On success, return absolute paths for the sealed media and any `.info.md`, `.srt`, `.vtt`, `.speaker-timeline.json`, or summary sections.
+5. On failure, follow Recover.
+
+**Done when:** output paths exist, or Recover has a user-facing cause and next action.
+
+## Recover
+
+1. Read the fracture code and message.
+2. Self-heal once when the fix is local and safe:
+   - missing FFmpeg → install FFmpeg, retry
+   - YouTube 403 / format errors → `amx update`, retry audio-only
+   - missing config → `amx --plain --no-config --download-dir ./media -- "URL"` only if the user does not need local AI or cloud
+   - local AI not ready → `amx doctor --plain`, then the TTY download step above
+   - incomplete transcript or captions → rerun the same command; Alchemux resumes without re-download
+3. If it still fails, open [docs/known-issues.md](../docs/known-issues.md). Match the symptom to a KI row and give the user that workaround.
+4. If the known-issue workaround fails, or the failure is new, run `amx debug --plain`. Read the printed paths and `issue.md`. If the bundle contains secrets, stop and tell the user.
+5. Offer a GitHub issue only after the user approves. Prefer the printed prefilled URL. Search duplicates with `gh search issues --repo bmurrtech/alchemux "<fracture code>"` when `gh` exists.
+
+Non-TTY `amx doctor` is read-only. Non-TTY `amx debug` prints paths and the issue URL and never creates an issue.
+
+**Done when:** the retry succeeded, or the user has the known-issue workaround or an approved debug/issue path.
+
+## Cloud upload
+
+Cloud needs a configured install. `--no-config` cannot upload.
+
+Do not recommend that an agent handle S3/GCP credentials. Ask the human to run `amx setup` or `amx config` themselves. After credentials exist, `--s3` or `--gcp` is a one-run override. `--local` forces local storage for that run.
 
 ## References
 
-- [docs/commands.md](../docs/commands.md) — CLI reference
-- [docs/legend.md](../docs/legend.md) — Arcane terminology
-- [docs/install.md](../docs/install.md) — Install and prerequisites
+Open these only when the step points here:
+
+- Public agent instructions: https://github.com/bmurrtech/alchemux/blob/main/backend/AGENTS.md
+- Raw copy for fetch: https://raw.githubusercontent.com/bmurrtech/alchemux/main/backend/AGENTS.md
+- [docs/commands.md](../docs/commands.md): full flags, quoting, batch TTY behavior
+- [docs/install.md](../docs/install.md): FFmpeg, uv, llama.cpp, local AI store paths
+- [docs/configs.md](../docs/configs.md): `config.toml` keys
+- [docs/known-issues.md](../docs/known-issues.md): KI rows and workarounds
+- [docs/debug.md](../docs/debug.md): debug bundle and issue filing

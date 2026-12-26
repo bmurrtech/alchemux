@@ -23,12 +23,19 @@ from app.services.gcp_upload import GCPUploader
 from app.services.s3_upload import S3Uploader
 from app.utils.file_utils import (
     get_download_path,
-    sanitize_filename,
+    resolve_restrict_filenames,
+    sanitize_title_stem,
     detect_source_type,
     open_folder,
 )
-from app.utils.info_file import maybe_write_companion_info_file
+from app.utils.info_file import (
+    companion_path_for,
+    maybe_write_companion_info_file,
+    read_companion_sections,
+    resolve_info_file_format,
+)
 from app.utils.metadata import enrich_sealed_metadata
+from app.utils.subprocess_utils import terminate_all_active_processes
 from app.utils.deps import (
     media_deps_ok,
     format_missing_ffmpeg_message,
@@ -91,6 +98,452 @@ def _normalize_fracture_cause(msg: Optional[str]) -> str:
     return short[:80] if short else "unknown"
 
 
+def _existing_sidecar_paths(media_path: Path) -> list[Path]:
+    """Return existing sibling caption and speaker-timeline sidecar paths."""
+    candidates = [
+        media_path.with_name(f"{media_path.stem}.srt"),
+        media_path.with_name(f"{media_path.stem}.vtt"),
+        media_path.with_name(f"{media_path.stem}.speaker-timeline.json"),
+    ]
+    return [c for c in candidates if c.is_file()]
+
+
+def _existing_output_paths(
+    output_path: Path, extra_stems: Optional[list[str]] = None
+) -> list[Path]:
+    """Return existing sealed media, companion, caption, or timeline paths.
+
+    Checks both the title-folder layout (``<dir>/<stem>/<stem>.<ext>``) used by
+    yt-dlp/local seals and the flat layout (``<dir>/<stem>.<ext>``), for the
+    primary stem plus any ``extra_stems`` (or whitespace-underscored fallback).
+    """
+    stem = output_path.stem
+    ext = output_path.suffix
+    parent = output_path.parent
+    stems: list[str] = [stem]
+    for extra in extra_stems or []:
+        if extra and extra not in stems:
+            stems.append(extra)
+    underscore_stem = re.sub(r"\s+", "_", stem)
+    if underscore_stem and underscore_stem not in stems:
+        stems.append(underscore_stem)
+
+    candidates: list[Path] = []
+    for candidate_stem in stems:
+        titled_dir = parent / candidate_stem
+        for base_dir in (titled_dir, parent):
+            candidates.extend(
+                [
+                    base_dir / f"{candidate_stem}{ext}",
+                    base_dir / f"{candidate_stem}.info.md",
+                    base_dir / f"{candidate_stem}.info.txt",
+                    base_dir / f"{candidate_stem}.srt",
+                    base_dir / f"{candidate_stem}.vtt",
+                    base_dir / f"{candidate_stem}.speaker-timeline.json",
+                ]
+            )
+
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate.is_file() and candidate not in seen:
+            seen.add(candidate)
+            found.append(candidate)
+    return found
+
+
+def _find_existing_seal_and_companion(
+    existing_paths: list[Path], expected_ext: str, fmt: str
+) -> tuple[Optional[Path], Optional[Path]]:
+    """Locate an existing sealed media file and companion file from ``existing_paths``."""
+    ext_low = expected_ext.lower()
+    media_match: Optional[Path] = None
+    companion_match: Optional[Path] = None
+    preferred_suffix = f".info.{resolve_info_file_format(fmt)}"
+
+    for p in existing_paths:
+        low_name = p.name.lower()
+        if (
+            media_match is None
+            and low_name.endswith(ext_low)
+            and not (low_name.endswith(".info.md") or low_name.endswith(".info.txt"))
+        ):
+            media_match = p
+        if low_name.endswith(preferred_suffix):
+            companion_match = p
+        elif companion_match is None and (
+            low_name.endswith(".info.md") or low_name.endswith(".info.txt")
+        ):
+            companion_match = p
+
+    if media_match is not None and companion_match is None:
+        candidate = companion_path_for(media_match, fmt)
+        if candidate.is_file():
+            companion_match = candidate
+    return media_match, companion_match
+
+
+def inspect_seal_state(
+    media_path: Optional[Path],
+    companion_path: Optional[Path],
+    *,
+    run_transcribe: bool,
+    run_summarize: bool,
+    translate_to: str = "",
+) -> tuple[str, dict[str, str]]:
+    """Classify an existing output as ``fresh``, ``resume_stt``, ``resume_summary``, or ``complete``.
+
+    Optional ``.speaker-timeline.json`` alone never forces a resume when captions
+    are already present.
+    """
+    if media_path is None or not media_path.is_file():
+        return "fresh", {}
+
+    sections = (
+        read_companion_sections(companion_path)
+        if companion_path is not None and companion_path.is_file()
+        else {
+            "summary": "",
+            "transcript": "",
+            "translated_from": "",
+            "cloud_object_url": "",
+            "video_seal_info": "",
+        }
+    )
+    if not run_transcribe:
+        return "complete", sections
+
+    has_transcript = bool(sections.get("transcript", "").strip())
+    captions_expected = not bool((translate_to or "").strip())
+    has_captions = (not captions_expected) or (
+        media_path.with_name(f"{media_path.stem}.srt").is_file()
+        and media_path.with_name(f"{media_path.stem}.vtt").is_file()
+    )
+    has_summary = (not run_summarize) or bool(sections.get("summary", "").strip())
+
+    if not has_transcript or not has_captions:
+        return "resume_stt", sections
+    if not has_summary:
+        return "resume_summary", sections
+    return "complete", sections
+
+
+def _make_local_ai_status_handler(console: ArcaneConsole, *, interactive: bool):
+    """Build a stage + elapsed reporter for both TTY spinners and non-TTY/--plain."""
+    import time as _time
+
+    labels = {
+        "preparing audio": ("vessel", "preparing audio..."),
+        "detecting speech": ("scry", "detecting speech..."),
+        "diarizing": ("scry", "identifying speakers..."),
+        "transcribing": ("scry", "transcribing..."),
+        "summarizing": ("profile", "summarizing..."),
+    }
+    stage_started = {"at": _time.monotonic(), "name": ""}
+    live_status = {"cm": None}
+    use_spinner = bool(interactive and not console.plain)
+
+    def _close_status() -> None:
+        cm = live_status["cm"]
+        if cm is not None:
+            cm.__exit__(None, None, None)
+            live_status["cm"] = None
+
+    def _handler(stage: str, detail: str = "") -> None:
+        if stage == "summarizing" and detail.endswith("t/s"):
+            _close_status()
+            elapsed = _time.monotonic() - stage_started["at"]
+            console.stage_ok(
+                "profile",
+                f"summary complete | {detail}",
+                duration=f"{elapsed:.1f}s",
+            )
+            stage_started["name"] = ""
+            return
+        if stage == "summarizing" and detail.startswith("summarizing"):
+            message = detail
+        elif stage in labels:
+            message = labels[stage][1]
+        else:
+            return
+        if stage_started["name"] and stage_started["name"] != stage:
+            _close_status()
+            elapsed = _time.monotonic() - stage_started["at"]
+            done_stage = labels.get(stage_started["name"], ("scry", ""))[0]
+            done_label = (
+                "identifying speakers"
+                if stage_started["name"] == "diarizing"
+                else stage_started["name"]
+            )
+            console.stage_ok(
+                done_stage,
+                f"{done_label} complete",
+                duration=f"{elapsed:.1f}s",
+            )
+        if live_status["cm"] is None or stage_started["name"] != stage:
+            _close_status()
+            stage_name = labels.get(stage, ("profile", message))[0]
+            if use_spinner:
+                live_status["cm"] = console.stage_status(stage_name, message)
+                live_status["cm"].__enter__()
+            else:
+                console.print_stage(stage_name, message)
+            stage_started["at"] = _time.monotonic()
+            stage_started["name"] = stage
+        elif detail.startswith("summarizing part"):
+            _close_status()
+            if use_spinner:
+                live_status["cm"] = console.stage_status("profile", detail)
+                live_status["cm"].__enter__()
+            else:
+                console.print_stage("profile", detail)
+
+    def _finish() -> None:
+        if stage_started["name"]:
+            _close_status()
+            elapsed = _time.monotonic() - stage_started["at"]
+            done_stage = "profile" if stage_started["name"] == "summarizing" else "scry"
+            done_label = (
+                "identifying speakers"
+                if stage_started["name"] == "diarizing"
+                else stage_started["name"]
+            )
+            console.stage_ok(
+                done_stage,
+                f"{done_label} complete",
+                duration=f"{elapsed:.1f}s",
+            )
+            stage_started["name"] = ""
+
+    return _handler, _close_status, _finish
+
+
+def _run_local_ai_with_companions(
+    *,
+    console: ArcaneConsole,
+    config: ConfigManager | EphemeralConfig,
+    file_path: str,
+    source_value: str,
+    metadata: Optional[dict],
+    cloud_object_url: Optional[str],
+    prefs: object,
+    resume_mode: str,
+    existing_sections: dict[str, str],
+    companion_extra: dict,
+    written_this_run: set[Path],
+    companion_already_written: bool = False,
+) -> Optional[Path]:
+    """Run local AI (fresh, resume_stt, or resume_summary) with early/incremental companion writes."""
+    import sys
+
+    from app.cli.prompts import confirm as prompt_confirm
+    from app.core.local_ai_config import (
+        default_local_ai_root_dir,
+        default_models_dir,
+        format_byte_size,
+    )
+    from app.core.local_ai_pipeline import LocalAiResult, run_local_ai
+    from app.core.summary_prompt import load_summary_prompt
+
+    def _write_companion(
+        *,
+        summary: str = "",
+        transcript: str = "",
+        translated_from: str = "",
+    ) -> Optional[Path]:
+        is_translation = bool(
+            (getattr(prefs, "translate_to", "") or "").strip()
+            or (translated_from or "").strip()
+        )
+        sidecars = [] if is_translation else _existing_sidecar_paths(Path(file_path))
+        written = maybe_write_companion_info_file(
+            config,
+            file_path,
+            source_value,
+            info=metadata,
+            cloud_object_url=cloud_object_url,
+            summary=summary or None,
+            transcript=transcript or None,
+            translated_from=translated_from or None,
+            sidecar_paths=sidecars or None,
+            **companion_extra,
+        )
+        if written is not None:
+            written_this_run.add(Path(written).resolve())
+        for sc in sidecars:
+            written_this_run.add(sc.resolve())
+        return written
+
+    summary_text = (
+        existing_sections.get("summary", "") if resume_mode == "resume_summary" else ""
+    )
+    transcript_text = (
+        existing_sections.get("transcript", "")
+        if resume_mode == "resume_summary"
+        else ""
+    )
+    translated_from = (
+        existing_sections.get("translated_from", "")
+        if resume_mode == "resume_summary"
+        else ""
+    )
+
+    status_handler, close_status, finish_status = _make_local_ai_status_handler(
+        console,
+        interactive=(
+            hasattr(sys.stdin, "isatty")
+            and sys.stdin.isatty()
+            and hasattr(sys.stdout, "isatty")
+            and sys.stdout.isatty()
+        ),
+    )
+
+    stt_callback_wrote = False
+    ai_ran = False
+    ai_had_summary = False
+    try:
+        if getattr(prefs, "run_transcribe", False):
+            ai_ran = True
+            interactive = (
+                hasattr(sys.stdin, "isatty")
+                and sys.stdin.isatty()
+                and hasattr(sys.stdout, "isatty")
+                and sys.stdout.isatty()
+            )
+
+            def _consent_download(missing_items: list[dict]) -> bool:
+                total_bytes = sum(int(m.get("size") or 0) for m in missing_items)
+                console.console.print(
+                    "\n[bold]Missing local AI assets required for this run:[/bold]"
+                )
+                for item in missing_items:
+                    size_str = format_byte_size(int(item.get("size") or 0))
+                    console.console.print(f"  - {item['label']} ({size_str})")
+                if total_bytes > 0:
+                    console.console.print(
+                        f"  Total download: {format_byte_size(total_bytes)}"
+                    )
+                return (
+                    prompt_confirm(
+                        "Download missing local AI assets now?",
+                        default=True,
+                    )
+                    is True
+                )
+
+            def _download_progress(label: str, done: int, total: Optional[int]) -> None:
+                if total:
+                    pct = int(done * 100 / total)
+                    console.console.print(f"  Downloading {label}: {pct}%", end="\r")
+
+            def _on_stt_done(partial: LocalAiResult) -> None:
+                nonlocal stt_callback_wrote
+                _write_companion(
+                    transcript=partial.transcript,
+                    translated_from=partial.translated_from,
+                )
+                stt_callback_wrote = True
+
+            if resume_mode == "resume_summary":
+                console.console.print(
+                    "[dim]Resuming local summary for existing sealed transcript...[/dim]"
+                )
+            elif resume_mode == "resume_stt":
+                console.console.print(
+                    "[dim]Resuming local transcription for incomplete seal...[/dim]"
+                )
+
+            ai_result = run_local_ai(
+                file_path,
+                run_transcribe=True,
+                run_summarize=bool(getattr(prefs, "run_summarize", False)),
+                stt_model=getattr(prefs, "stt_model"),
+                summary_model=getattr(prefs, "summary_model"),
+                language=getattr(prefs, "language"),
+                diarize=bool(getattr(prefs, "diarize", True)),
+                speaker_mode=getattr(prefs, "speaker_mode", "masked"),
+                save_speaker_timeline=bool(
+                    getattr(prefs, "save_speaker_timeline", True)
+                ),
+                caption_speaker_prefix=bool(
+                    getattr(prefs, "caption_speaker_prefix", False)
+                ),
+                hardware=getattr(prefs, "hardware", "auto"),
+                translate_to=getattr(prefs, "translate_to", ""),
+                summary_max_tokens=getattr(prefs, "summary_max_tokens", 4096),
+                runtime_root=default_local_ai_root_dir(),
+                models_dir=default_models_dir(),
+                custom_store=(config.get("local_ai.model_store") or "").strip(),
+                consent_fn=_consent_download if interactive else None,
+                progress_fn=_download_progress if interactive else None,
+                prompt_text=load_summary_prompt(
+                    config.toml_path.parent,
+                    config.get("local_ai.summary_prompt_file") or "",
+                ),
+                title=str((metadata or {}).get("title") or ""),
+                chapters=(metadata or {}).get("chapters"),
+                status_fn=status_handler,
+                on_stt_complete=_on_stt_done,
+                existing_transcript=transcript_text,
+                existing_translated_from=translated_from,
+                resume_summary_only=(resume_mode == "resume_summary"),
+            )
+            finish_status()
+            transcript_text = ai_result.transcript or transcript_text
+            summary_text = ai_result.summary or summary_text
+            translated_from = ai_result.translated_from or translated_from
+            ai_had_summary = bool(ai_result.summary)
+            for sidecar_path in (
+                ai_result.srt_path,
+                ai_result.vtt_path,
+                ai_result.speaker_timeline_path,
+            ):
+                if sidecar_path is not None:
+                    written_this_run.add(Path(sidecar_path).resolve())
+            if ai_result.notice:
+                console.console.print(f"[yellow]![/yellow]  {ai_result.notice}")
+            if ai_result.error:
+                console.console.print(
+                    f"[yellow]![/yellow]  Local AI note (seal preserved): {ai_result.error}"
+                )
+                if logger is not None:
+                    logger.debug(f"Local AI soft-fail: {ai_result.error}")
+    except KeyboardInterrupt:
+        close_status()
+        terminate_all_active_processes()
+        console.err_console.print(
+            "\n[dim]Cancelled by user. Sealed media and companion metadata were preserved.[/dim]"
+        )
+        raise typer.Exit(code=130)
+    except Exception as local_ai_exc:
+        close_status()
+        if logger is not None:
+            logger.debug(f"Local AI skipped: {local_ai_exc}")
+    finally:
+        close_status()
+
+    need_final_write = not companion_already_written or (
+        ai_ran and (not stt_callback_wrote or ai_had_summary)
+    )
+    if not need_final_write:
+        return None
+
+    info_path = _write_companion(
+        summary=summary_text,
+        transcript=transcript_text,
+        translated_from=translated_from,
+    )
+    if info_path is None:
+        if logger is not None:
+            logger.debug(
+                "Companion info file skipped or incomplete (continuing anyway)"
+            )
+    else:
+        if logger is not None:
+            logger.debug(f"Companion info file written: {info_path}")
+    return info_path
+
+
 def distill(
     url: str = typer.Argument(..., help="Source URL to distill"),
     audio_format: Optional[str] = typer.Option(
@@ -126,6 +579,36 @@ def distill(
     ),
     download_dir_override: Optional[str] = typer.Option(
         None, "--download-dir", help="Output directory (used with --no-config)"
+    ),
+    transcribe: bool = typer.Option(
+        False, "--transcribe", help="Run local STT for this invocation"
+    ),
+    no_transcribe: bool = typer.Option(
+        False, "--no-transcribe", help="Skip local STT and summary for this invocation"
+    ),
+    no_summarize: bool = typer.Option(
+        False, "--no-summarize", help="Skip local summary for this invocation"
+    ),
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        help="Overwrite existing output files without prompting",
+    ),
+    language: Optional[str] = typer.Option(
+        None,
+        "--language",
+        help="Source language hint for local STT (one-time override)",
+    ),
+    translate_to: Optional[str] = typer.Option(
+        None,
+        "--translate-to",
+        help="Translate speech to target language (30B model only, 'en' in v1)",
+    ),
+    audio_track: Optional[int] = typer.Option(
+        None,
+        "--audio-track",
+        min=1,
+        help="1-based audio stream index for local multi-track media files",
     ),
 ) -> None:
     """
@@ -165,6 +648,33 @@ def distill(
     global logger
     logger = setup_logger(__name__, console=console.console, verbose=debug)
 
+    # Normalize Typer OptionInfo when distill() is called directly from Python.
+    language_opt = language if isinstance(language, str) else None
+    translate_to_opt = translate_to if isinstance(translate_to, str) else None
+    audio_track_opt = (
+        audio_track
+        if isinstance(audio_track, int) and not isinstance(audio_track, bool)
+        else None
+    )
+
+    # Preflight validate explicit --language / --translate-to before any network work.
+    if not no_config and (language_opt is not None or translate_to_opt is not None):
+        from app.core.local_ai_config import prefs_from_config
+
+        try:
+            prefs_from_config(
+                config,
+                transcribe_flag=transcribe,
+                no_transcribe_flag=no_transcribe,
+                no_summarize_flag=no_summarize,
+                ephemeral=False,
+                language_flag=language_opt,
+                translate_to_flag=translate_to_opt,
+            )
+        except ValueError as pref_exc:
+            console.err_console.print(f"[red]x[/red] {pref_exc}")
+            raise typer.Exit(code=2)
+
     if not no_config:
         # Ensure configuration files exist (auto-create from defaults if missing)
         if not config.check_env_file_exists():
@@ -200,44 +710,125 @@ def distill(
     elif not no_config:
         output_dir = config.get("paths.output_dir", str(get_default_output_dir()))
 
-    # Validate URL
-    if not is_valid_url(url):
+    # Classify input as URL, local media file, or invalid.
+    from app.core.local_media import (
+        LocalMediaError,
+        classify_input,
+        probe_local_media,
+        seal_local_audio,
+        seal_local_video,
+    )
+
+    input_kind, input_value = classify_input(url)
+    if input_kind == "invalid":
         from app.core.fracture_runtime import emit_fracture
 
         code = emit_fracture(
             stage="scribe",
-            message="invalid URL format",
+            message=input_value,
             code="E-USE-INVALID-URL",
         )
+        console.err_console.print(input_value)
         raise typer.Exit(code=code)
+    if input_kind == "invalid_local":
+        from app.core.fracture_runtime import emit_fracture
+
+        code = emit_fracture(
+            stage="scribe",
+            message=input_value,
+            code="E-IN-LOCAL-MEDIA",
+        )
+        console.err_console.print(input_value)
+        raise typer.Exit(code=code)
+
+    is_local_input = input_kind == "local"
+    local_probe = None
 
     # Initial process divider
     console.print_phase_header("⟁ SCRYING")
 
-    # Use status spinner for checking
-    with console.stage_status("scribe", "checking URL..."):
-        pass  # Validation already done above
-    console.stage_ok("scribe", "accepted")
+    if is_local_input:
+        with console.stage_status("scribe", "checking local media path..."):
+            pass
+        console.stage_ok("scribe", "accepted")
+        console.stage_ok("scry", "source: local")
 
-    # Detect source
-    with console.stage_status("scry", "detecting source..."):
-        source = detect_source_type(url)
-    console.stage_ok("scry", f"source: {source}")
+        if not media_deps_ok():
+            from app.core.fracture_runtime import emit_fracture
 
-    # Initialize downloader
-    downloader = MediaDownloader(config)
+            cause = "ffmpeg/ffprobe not found on PATH"
+            cmd = detect_ffmpeg_install_command()
+            exit_code = emit_fracture(
+                stage="distill",
+                message=cause,
+                code="E-ENV-FFMPEG-MISSING",
+                discriminator="missing",
+            )
+            console.err_console.print(format_missing_ffmpeg_message())
+            if cmd:
+                logger.error(f"{cause}. Install: {cmd}")
+            else:
+                logger.error(cause)
+            raise typer.Exit(code=exit_code)
 
-    # Extract metadata with status spinner
-    with console.stage_status("profile", "extracting metadata..."):
-        metadata = downloader.extract_metadata(url)
+        preferred_lang = (
+            config.get("media.audio.preferred_language") or "eng"
+        ).strip() or "eng"
+        try:
+            with console.stage_status("profile", "probing local media..."):
+                local_probe = probe_local_media(
+                    input_value,
+                    preferred_language=preferred_lang,
+                    audio_track=audio_track_opt,
+                )
+        except LocalMediaError as local_exc:
+            from app.core.fracture_runtime import emit_fracture
 
-    if metadata:
-        title = metadata.get("title", "untitled")
-        duration = metadata.get("duration_string", "Unknown")
-        console.stage_ok("profile", f'title="{title[:50]}"', duration=duration)
+            code = emit_fracture(
+                stage="scry",
+                message=str(local_exc),
+                code="E-IN-LOCAL-MEDIA",
+            )
+            console.err_console.print(str(local_exc))
+            raise typer.Exit(code=code)
+
+        source = "local"
+        metadata = local_probe.to_metadata_info()
+        title = local_probe.title
+        duration_disp = (
+            f"{local_probe.duration:.1f}s"
+            if local_probe.duration is not None
+            else "Unknown"
+        )
+        console.stage_ok("profile", f'title="{title[:50]}"', duration=duration_disp)
+        downloader = None
+        source_value = str(local_probe.source_path)
     else:
-        title = f"{source}_{int(time.time())}"
-        console.stage_ok("profile", "partial metadata recovered")
+        # Use status spinner for checking
+        with console.stage_status("scribe", "checking URL..."):
+            pass  # Validation already done above
+        console.stage_ok("scribe", "accepted")
+
+        # Detect source
+        with console.stage_status("scry", "detecting source..."):
+            source = detect_source_type(url)
+        console.stage_ok("scry", f"source: {source}")
+
+        # Initialize downloader
+        downloader = MediaDownloader(config)
+
+        # Extract metadata with status spinner
+        with console.stage_status("profile", "extracting metadata..."):
+            metadata = downloader.extract_metadata(url)
+
+        if metadata:
+            title = metadata.get("title", "untitled")
+            duration = metadata.get("duration_string", "Unknown")
+            console.stage_ok("profile", f'title="{title[:50]}"', duration=duration)
+        else:
+            title = f"{source}_{int(time.time())}"
+            console.stage_ok("profile", "partial metadata recovered")
+        source_value = url
 
     # Formats to produce: --video-format -> one video run (only when enabled for this run);
     # --flac -> flac; --audio-format -> that; otherwise use enabled format lists.
@@ -395,8 +986,26 @@ def distill(
 
     seal_items = []  # [(ext, path_or_url), ...] for successful saves only
     fractured_entries = []  # [(ext, cause), ...] for failed saves
+    written_this_run: set[Path] = set()
     first_file_path = None
-    base_title = os.path.splitext(sanitize_filename(title))[0]
+    restrict_filenames = resolve_restrict_filenames(config)
+    fallback_stem = "untitled"
+    if metadata and metadata.get("id"):
+        fallback_stem = sanitize_title_stem(
+            f"{source}_{metadata['id']}",
+            restricted=True,
+            fallback="untitled",
+        )
+    base_title = sanitize_title_stem(
+        title,
+        restricted=restrict_filenames,
+        fallback=fallback_stem,
+    )
+    alt_base_title = sanitize_title_stem(
+        title,
+        restricted=not restrict_filenames,
+        fallback=fallback_stem,
+    )
     title_display = base_title
     video_formats_set = {f.lower() for f in configured_video_formats}
     if video_enabled and video_format:
@@ -437,6 +1046,299 @@ def distill(
             logger.error(cause)
         raise typer.Exit(code=exit_code)
 
+    from app.core.local_ai_config import prefs_from_config
+
+    resolved_prefs = prefs_from_config(
+        config,
+        transcribe_flag=transcribe,
+        no_transcribe_flag=no_transcribe,
+        no_summarize_flag=no_summarize,
+        ephemeral=bool(no_config),
+        language_flag=language_opt,
+        translate_to_flag=translate_to_opt,
+    )
+    if resolved_prefs.translate_warning:
+        console.console.print(f"[yellow]![/yellow]  {resolved_prefs.translate_warning}")
+
+    info_fmt = resolve_info_file_format(config.get("download.info_file_format") or "md")
+    local_ai_completed = False
+
+    if is_local_input and local_probe is not None:
+        audio_fmt = (
+            "flac"
+            if flac
+            else (audio_format or config.get("media.audio.format", "flac") or "flac")
+        ).lower()
+        audio_ext = (
+            ".flac" if audio_fmt == "flac" else audio_ext_map.get(audio_fmt, ".mp3")
+        )
+        titled_dir = get_download_path(output_dir, base_title)
+        audio_out_path = titled_dir / f"{base_title}{audio_ext}"
+        video_out_path = titled_dir / f"{base_title}.mp4"
+
+        overwrite_flag = overwrite if isinstance(overwrite, bool) else False
+        allow_overwrite = (
+            overwrite_flag
+            or (config.get("FORCE_OVERWRITES", "false") or "false").lower() == "true"
+        )
+        existing_paths = [
+            p
+            for p in _existing_output_paths(
+                audio_out_path, extra_stems=[alt_base_title]
+            )
+            if p.resolve() not in written_this_run
+        ]
+        resume_mode = "fresh"
+        existing_sections: dict[str, str] = {}
+        existing_media: Optional[Path] = None
+        if existing_paths and not allow_overwrite:
+            existing_media, existing_comp = _find_existing_seal_and_companion(
+                existing_paths, audio_ext, info_fmt
+            )
+            resume_mode, existing_sections = inspect_seal_state(
+                existing_media,
+                existing_comp,
+                run_transcribe=resolved_prefs.run_transcribe,
+                run_summarize=resolved_prefs.run_summarize,
+                translate_to=resolved_prefs.translate_to,
+            )
+            if resume_mode == "complete" or (resume_mode == "fresh" and existing_paths):
+                import sys
+
+                from app.cli.prompts import confirm as prompt_confirm
+
+                existing_display = ", ".join(str(p) for p in existing_paths)
+                console.console.print(
+                    f"[yellow]![/yellow]  Output already exists: {existing_display}"
+                )
+                interactive = (
+                    hasattr(sys.stdin, "isatty")
+                    and sys.stdin.isatty()
+                    and hasattr(sys.stdout, "isatty")
+                    and sys.stdout.isatty()
+                )
+                if interactive:
+                    proceed = prompt_confirm(
+                        "File already exists. Continue and overwrite?",
+                        default=False,
+                    )
+                    if proceed is not True:
+                        console.console.print(
+                            "[dim]Skipped existing output (no overwrite, no transcription/summary).[/dim]"
+                        )
+                        return
+                    allow_overwrite = True
+                    resume_mode = "fresh"
+                else:
+                    console.console.print(
+                        "[dim]Non-interactive terminal: skipping existing output "
+                        "(pass --overwrite or set FORCE_OVERWRITES=true to overwrite).[/dim]"
+                    )
+                    return
+
+        file_path: Optional[str] = None
+        video_seal_info = ""
+        if (
+            resume_mode in ("resume_stt", "resume_summary")
+            and existing_media is not None
+        ):
+            file_path = str(existing_media)
+            first_file_path = file_path
+            console.stage_ok("attune", f"resuming existing seal: {existing_media.name}")
+        else:
+            titled_dir.mkdir(parents=True, exist_ok=True)
+            console.print_phase_header("⚗ DISTILLING")
+            try:
+                sample_rate_val = int(config.get("media.audio.sample_rate") or 16000)
+            except ValueError:
+                sample_rate_val = 16000
+            try:
+                channels_val = int(config.get("media.audio.channels") or 1)
+            except ValueError:
+                channels_val = 1
+            quality_val = config.get("media.audio.quality") or "192k"
+            flac_override_val = bool(flac) or (
+                (config.get("FLAC_OVERRIDE", "false") or "false").lower() == "true"
+            )
+            try:
+                with console.stage_status(
+                    "distill", f"sealing {audio_out_path.name}..."
+                ):
+                    sealed_audio = seal_local_audio(
+                        local_probe.source_path,
+                        audio_out_path,
+                        audio_stream_index=local_probe.audio_stream_index,
+                        audio_format=audio_fmt,
+                        sample_rate=sample_rate_val,
+                        channels=channels_val,
+                        quality=quality_val,
+                        flac_override=flac_override_val,
+                    )
+                file_path = str(sealed_audio)
+                first_file_path = file_path
+                written_this_run.add(sealed_audio.resolve())
+                console.stage_ok("distill", f"sealed {sealed_audio.name}")
+            except KeyboardInterrupt:
+                terminate_all_active_processes()
+                console.err_console.print("\n[dim]Cancelled by user.[/dim]")
+                raise typer.Exit(code=130)
+            except LocalMediaError as seal_exc:
+                from app.core.fracture_runtime import emit_fracture
+
+                cause = _normalize_fracture_cause(str(seal_exc))
+                fractured_entries.append((audio_ext.lstrip(".") or audio_fmt, cause))
+                emit_fracture(
+                    stage="distill",
+                    message=str(seal_exc),
+                    code="E-KI-FFMPEG-EXIT",
+                )
+                console.print_fractured_box(fractured_entries)
+                raise typer.Exit(code=6)
+
+            if video_enabled:
+                if not local_probe.has_video:
+                    console.console.print(
+                        "[yellow]![/yellow]  No video stream found; skipping video and keeping audio seal."
+                    )
+                else:
+                    try:
+                        with console.stage_status(
+                            "distill", f"sealing video {video_out_path.name}..."
+                        ):
+                            video_res = seal_local_video(
+                                local_probe.source_path,
+                                video_out_path,
+                                audio_stream_index=local_probe.audio_stream_index,
+                                video_stream_spec=local_probe.primary_video_stream_spec,
+                                video_codec=local_probe.primary_video_codec,
+                                audio_codec=local_probe.selected_audio_codec,
+                            )
+                        written_this_run.add(video_res.path.resolve())
+                        video_seal_info = video_res.companion_label()
+                        if video_res.lossy:
+                            console.console.print(
+                                f"[yellow]![/yellow]  Video normalized to H.264/AAC MP4 (lossy): {video_res.path}"
+                            )
+                        else:
+                            console.stage_ok(
+                                "distill",
+                                f"video remuxed (lossless): {video_res.path.name}",
+                            )
+                        seal_items.append(("mp4", str(video_res.path)))
+                    except KeyboardInterrupt:
+                        terminate_all_active_processes()
+                        console.err_console.print(
+                            "\n[dim]Cancelled by user. Sealed audio was preserved.[/dim]"
+                        )
+                        raise typer.Exit(code=130)
+                    except LocalMediaError as vid_exc:
+                        console.console.print(
+                            f"[yellow]![/yellow]  Video seal failed (keeping audio seal): {vid_exc}"
+                        )
+
+        preserved_video_info = video_seal_info or (
+            existing_sections.get("video_seal_info", "")
+            if resume_mode in ("resume_stt", "resume_summary")
+            else ""
+        )
+        companion_extra = {
+            "source_label": "Source",
+            "source_sha256": local_probe.source_sha256,
+            "audio_start_offset": f"{local_probe.audio_start_offset:.3f}s",
+            "audio_track": local_probe.audio_track_description,
+            "video_seal_info": preserved_video_info or None,
+        }
+
+        cloud_object_url = (
+            existing_sections.get("cloud_object_url") or None
+            if resume_mode in ("resume_stt", "resume_summary")
+            else None
+        )
+        this_display = file_path
+        companion_written_early = False
+
+        # FR-4: Write metadata companion early before optional upload / STT
+        # (including on resume if a prior run died before writing it).
+        if file_path and (
+            resume_mode == "fresh"
+            or (
+                resume_mode == "resume_stt"
+                and not companion_path_for(file_path, info_fmt).is_file()
+            )
+        ):
+            early_info = maybe_write_companion_info_file(
+                config,
+                file_path,
+                source_value,
+                info=metadata,
+                cloud_object_url=cloud_object_url,
+                **companion_extra,
+            )
+            if early_info is not None:
+                companion_written_early = True
+                written_this_run.add(Path(early_info).resolve())
+
+        if resume_mode == "fresh" and upload_to_gcp and gcp_uploader and file_path:
+            with console.stage_status("evaporate", "evaporating artifact..."):
+                up_ok, up_res = gcp_uploader.upload(
+                    file_path, Path(file_path).name, source
+                )
+            if up_ok:
+                console.stage_ok("evaporate", f"transfer complete — {up_res}")
+                this_display = up_res
+                cloud_object_url = up_res
+                maybe_write_companion_info_file(
+                    config,
+                    file_path,
+                    source_value,
+                    info=metadata,
+                    cloud_object_url=cloud_object_url,
+                    **companion_extra,
+                )
+            else:
+                console.print_fracture("evaporate", up_res or "upload failed")
+        if resume_mode == "fresh" and upload_to_s3 and s3_uploader and file_path:
+            with console.stage_status("evaporate", "evaporating artifact..."):
+                up_ok, up_res = s3_uploader.upload(
+                    file_path, Path(file_path).name, source
+                )
+            if up_ok:
+                console.stage_ok("evaporate", f"transfer complete — {up_res}")
+                if this_display == file_path:
+                    this_display = up_res
+                if cloud_object_url is None:
+                    cloud_object_url = up_res
+                maybe_write_companion_info_file(
+                    config,
+                    file_path,
+                    source_value,
+                    info=metadata,
+                    cloud_object_url=cloud_object_url,
+                    **companion_extra,
+                )
+            else:
+                console.print_fracture("evaporate", up_res or "upload failed")
+
+        if file_path:
+            _run_local_ai_with_companions(
+                console=console,
+                config=config,
+                file_path=file_path,
+                source_value=source_value,
+                metadata=metadata,
+                cloud_object_url=cloud_object_url,
+                prefs=resolved_prefs,
+                resume_mode=resume_mode,
+                existing_sections=existing_sections,
+                companion_extra=companion_extra,
+                written_this_run=written_this_run,
+                companion_already_written=companion_written_early,
+            )
+
+        if this_display:
+            seal_items.insert(0, (audio_ext.lstrip(".") or audio_fmt, this_display))
+        formats_to_produce = []
+
     for fmt in formats_to_produce:
         fmt_l = (fmt or "").lower()
         is_video_run = fmt_l in video_formats_set
@@ -449,6 +1351,93 @@ def distill(
             ext = audio_ext_map.get((fmt or "").lower(), ".mp3")
         filename = base + ext
         output_path = get_download_path(output_dir, filename)
+
+        # Duplicate / existing-path guard: resume incomplete seals without
+        # re-downloading; prompt (N/y) or skip complete seals unless --overwrite.
+        overwrite_flag = overwrite if isinstance(overwrite, bool) else False
+        allow_overwrite = (
+            overwrite_flag
+            or (config.get("FORCE_OVERWRITES", "false") or "false").lower() == "true"
+        )
+        existing_paths = [
+            p
+            for p in _existing_output_paths(output_path, extra_stems=[alt_base_title])
+            if p.resolve() not in written_this_run
+        ]
+        resume_mode = "fresh"
+        existing_sections: dict[str, str] = {}
+        existing_media: Optional[Path] = None
+        if existing_paths and not allow_overwrite:
+            existing_media, existing_comp = _find_existing_seal_and_companion(
+                existing_paths, ext, info_fmt
+            )
+            resume_mode, existing_sections = inspect_seal_state(
+                existing_media,
+                existing_comp,
+                run_transcribe=resolved_prefs.run_transcribe,
+                run_summarize=resolved_prefs.run_summarize,
+                translate_to=resolved_prefs.translate_to,
+            )
+            if resume_mode == "complete" or (resume_mode == "fresh" and existing_paths):
+                import sys
+
+                from app.cli.prompts import confirm as prompt_confirm
+
+                existing_display = ", ".join(str(p) for p in existing_paths)
+                console.console.print(
+                    f"[yellow]![/yellow]  Output already exists: {existing_display}"
+                )
+                interactive = (
+                    hasattr(sys.stdin, "isatty")
+                    and sys.stdin.isatty()
+                    and hasattr(sys.stdout, "isatty")
+                    and sys.stdout.isatty()
+                )
+                if interactive:
+                    proceed = prompt_confirm(
+                        "File already exists. Continue and overwrite?",
+                        default=False,
+                    )
+                    if proceed is not True:
+                        console.console.print(
+                            "[dim]Skipped existing output (no overwrite, no transcription/summary).[/dim]"
+                        )
+                        continue
+                    allow_overwrite = True
+                    resume_mode = "fresh"
+                else:
+                    console.console.print(
+                        "[dim]Non-interactive terminal: skipping existing output "
+                        "(pass --overwrite or set FORCE_OVERWRITES=true to overwrite).[/dim]"
+                    )
+                    continue
+
+        if (
+            resume_mode in ("resume_stt", "resume_summary")
+            and existing_media is not None
+        ):
+            file_path = str(existing_media)
+            if not first_file_path:
+                first_file_path = file_path
+            console.stage_ok("attune", f"resuming existing seal: {existing_media.name}")
+            cloud_object_url = existing_sections.get("cloud_object_url") or None
+            if not local_ai_completed:
+                _run_local_ai_with_companions(
+                    console=console,
+                    config=config,
+                    file_path=file_path,
+                    source_value=source_value,
+                    metadata=metadata,
+                    cloud_object_url=cloud_object_url,
+                    prefs=resolved_prefs,
+                    resume_mode=resume_mode,
+                    existing_sections=existing_sections,
+                    companion_extra={},
+                    written_this_run=written_this_run,
+                )
+                local_ai_completed = True
+            seal_items.append((ext.lstrip(".") or fmt or "file", file_path))
+            continue
 
         with console.stage_status("vessel", f"preparing {filename}..."):
             pass
@@ -464,6 +1453,7 @@ def distill(
                 flac_flag=(fmt == "flac"),
                 video_enabled_override=(video and is_video_run),
                 progress_callback=None,
+                overwrite=allow_overwrite,
             )
         if not success:
             # If video download failed, try audio-only fallback
@@ -487,6 +1477,7 @@ def distill(
                     video_format=None,  # Explicitly disable video
                     flac_flag=(audio_fmt.lower() == "flac"),
                     progress_callback=None,
+                    overwrite=allow_overwrite,
                 )
                 if success:
                     # Update extension for audio file
@@ -525,7 +1516,10 @@ def distill(
         console.stage_ok("attune", "attunement complete")
         if not first_file_path and file_path:
             first_file_path = file_path
+        if file_path:
+            written_this_run.add(Path(file_path).resolve())
 
+        early_info_path: Optional[Path] = None
         if file_path:
             console.print_phase_header("⌘ MUXING")
             with console.stage_status("mux", "inscribing metadata..."):
@@ -537,6 +1531,45 @@ def distill(
                 logger.debug(
                     "Layer-2 metadata enrichment incomplete (continuing anyway)"
                 )
+            # FR-4: Write metadata companion immediately after mux (soft-fail).
+            # On multi-format URL runs sharing <stem>.info.<fmt>, skip bare early
+            # rewrite when the companion was already written this run or local AI finished.
+            early_comp_path = companion_path_for(file_path, info_fmt).resolve()
+            if (not local_ai_completed) and (early_comp_path not in written_this_run):
+                early_info_path = maybe_write_companion_info_file(
+                    config,
+                    file_path,
+                    source_value,
+                    info=metadata,
+                )
+                if early_info_path is not None:
+                    written_this_run.add(Path(early_info_path).resolve())
+
+        def _update_companion_cloud_url(target_path: str, obj_url: str) -> None:
+            comp = companion_path_for(target_path, info_fmt)
+            existing = read_companion_sections(comp) if comp.is_file() else {}
+            is_translated = bool(
+                (getattr(resolved_prefs, "translate_to", "") or "").strip()
+                or (existing.get("translated_from") or "").strip()
+            )
+            sidecars = (
+                None
+                if is_translated
+                else (_existing_sidecar_paths(Path(target_path)) or None)
+            )
+            written = maybe_write_companion_info_file(
+                config,
+                target_path,
+                source_value,
+                info=metadata,
+                cloud_object_url=obj_url,
+                summary=existing.get("summary") or None,
+                transcript=existing.get("transcript") or None,
+                translated_from=existing.get("translated_from") or None,
+                sidecar_paths=sidecars,
+            )
+            if written is not None:
+                written_this_run.add(Path(written).resolve())
 
         this_display = None
         cloud_object_url: Optional[str] = None
@@ -549,6 +1582,7 @@ def distill(
                 console.stage_ok("evaporate", f"transfer complete — {up_res}")
                 this_display = up_res
                 cloud_object_url = up_res
+                _update_companion_cloud_url(file_path, cloud_object_url)
             else:
                 console.print_fracture("evaporate", up_res or "upload failed")
                 this_display = file_path
@@ -563,6 +1597,7 @@ def distill(
                     this_display = up_res
                 if cloud_object_url is None:
                     cloud_object_url = up_res
+                _update_companion_cloud_url(file_path, cloud_object_url)
             else:
                 console.print_fracture("evaporate", up_res or "upload failed")
                 if this_display is None:
@@ -570,22 +1605,27 @@ def distill(
         if this_display is None and file_path:
             this_display = file_path
 
-        # Companion info file (ADR 0008 / FR-10): after evaporate so cloud URL
-        # can be included; soft-fail; seal success is the pass metric.
-        if file_path:
-            info_path = maybe_write_companion_info_file(
-                config,
-                file_path,
-                url,
-                info=metadata,
+        # Run local AI on the sealed audio artifact (or single output) and rewrite companion.
+        if (
+            file_path
+            and (not local_ai_completed)
+            and (not is_video_run or len(formats_to_produce) == 1)
+        ):
+            _run_local_ai_with_companions(
+                console=console,
+                config=config,
+                file_path=file_path,
+                source_value=source_value,
+                metadata=metadata,
                 cloud_object_url=cloud_object_url,
+                prefs=resolved_prefs,
+                resume_mode="fresh",
+                existing_sections={},
+                companion_extra={},
+                written_this_run=written_this_run,
+                companion_already_written=(early_info_path is not None),
             )
-            if info_path is None:
-                logger.debug(
-                    "Companion info file skipped or incomplete (continuing anyway)"
-                )
-            else:
-                logger.debug(f"Companion info file written: {info_path}")
+            local_ai_completed = True
 
         if this_display:
             seal_items.append((ext.lstrip(".") or fmt or "file", this_display))

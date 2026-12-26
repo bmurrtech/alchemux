@@ -212,7 +212,7 @@ def config_show(
     # Create table
     table = Table(title="Configuration", show_header=True, header_style="bold cyan")
     table.add_column("Setting", style="dim")
-    table.add_column("Value")
+    table.add_column("Value", overflow="fold")
 
     # Active config directory
     config_dir = config.env_path.parent
@@ -243,9 +243,62 @@ def config_show(
 
     # UI settings
     arcane_terms = config.get("product.arcane_terms", "true")
+    dev_mode = config.get_bool("product.dev_mode", default=False)
     plain_mode = config.get("ui.plain", "false")
     table.add_row("Arcane terminology", arcane_terms)
+    table.add_row("Dev mode", "on" if dev_mode else "off")
     table.add_row("Plain mode", plain_mode)
+
+    # Local AI settings
+    from app.core.local_ai_config import (
+        DEFAULT_HARDWARE,
+        DEFAULT_LANGUAGE,
+        DEFAULT_SPEAKER_MODE,
+        DEFAULT_STT_MODEL,
+        DEFAULT_SUMMARY_MODEL,
+        default_runtimes_dir,
+        normalize_summary_max_tokens,
+        read_save_speaker_timeline,
+        resolved_model_store,
+    )
+
+    auto_stt = config.get_bool("local_ai.auto_transcribe", default=False)
+    auto_sum = config.get_bool("local_ai.auto_summarize", default=False)
+    diarize = config.get_bool("local_ai.diarize", default=True)
+    save_timeline = read_save_speaker_timeline(config)
+    caption_prefix = config.get_bool("local_ai.caption_speaker_prefix", default=False)
+    table.add_row("Local STT (auto)", "on" if auto_stt else "off")
+    table.add_row("Local summary (auto)", "on" if auto_sum else "off")
+    table.add_row("Diarization", "on" if diarize else "off")
+    table.add_row(
+        "Speaker mode", config.get("local_ai.speaker_mode") or DEFAULT_SPEAKER_MODE
+    )
+    table.add_row("Save speaker timeline", "on" if save_timeline else "off")
+    table.add_row("Caption speaker prefix", "on" if caption_prefix else "off")
+    table.add_row("Hardware mode", config.get("local_ai.hardware") or DEFAULT_HARDWARE)
+    table.add_row("STT model", config.get("local_ai.stt_model") or DEFAULT_STT_MODEL)
+    table.add_row(
+        "Summary model", config.get("local_ai.summary_model") or DEFAULT_SUMMARY_MODEL
+    )
+    table.add_row(
+        "Summary max tokens",
+        str(normalize_summary_max_tokens(config.get("local_ai.summary_max_tokens"))),
+    )
+    table.add_row("STT language", config.get("local_ai.language") or DEFAULT_LANGUAGE)
+    table.add_row("Translate to", config.get("local_ai.translate_to") or "(off)")
+    table.add_row("Model store", resolved_model_store(config))
+    table.add_row("Runtime store", str(default_runtimes_dir()))
+    from app.core.summary_prompt import resolve_summary_prompt_path
+
+    table.add_row(
+        "Summary prompt",
+        str(
+            resolve_summary_prompt_path(
+                config.toml_path.parent,
+                config.get("local_ai.summary_prompt_file") or "",
+            )
+        ),
+    )
 
     console.print(table)
 

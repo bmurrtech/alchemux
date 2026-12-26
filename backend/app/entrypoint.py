@@ -28,7 +28,12 @@ _ROOT_COMMAND_NAMES = frozenset(
 
 def _first_positional_index(argv: list[str]) -> int | None:
     """Return index of first non-option token, ignoring known root option values."""
-    root_value_flags = {"--download-dir"}
+    root_value_flags = {
+        "--download-dir",
+        "--language",
+        "--translate-to",
+        "--audio-track",
+    }
     idx = 1
     while idx < len(argv):
         token = argv[idx]

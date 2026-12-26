@@ -1,0 +1,91 @@
+name: Tiered dependency upgrade watch
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  tiered-dep-upgrade:
+    name: 3-pass uv.lock upgrade
+    runs-on: ubuntu-latest
+    env:
+      COLUMNS: "200"
+      LINES: "50"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install prek
+        run: |
+          uv tool install prek
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+
+      - name: Run 3-pass cascading dependency upgrades
+        run: |
+          python3 scripts/tiered_dep_upgrade.py \
+            --json-out "$RUNNER_TEMP/deps-report.json" \
+            --markdown-out "$RUNNER_TEMP/deps-report.md"
+          cat "$RUNNER_TEMP/deps-report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update tiered dependency PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_JSON: ${{ runner.temp }}/deps-report.json
+          REPORT_MD: ${{ runner.temp }}/deps-report.md
+        run: |
+          [ -f "$REPORT_JSON" ] || exit 0
+
+          CHANGED=$(python3 -c "import json, os; print('true' if json.load(open(os.environ['REPORT_JSON']))['changed'] else 'false')")
+          ANY_FAILED=$(python3 -c "import json, os; print('true' if json.load(open(os.environ['REPORT_JSON']))['any_failed'] else 'false')")
+          BRANCH="chore/deps-tiered-upgrade"
+
+          if [ "$CHANGED" = "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -B "$BRANCH"
+            git add uv.lock
+            git commit -m "chore(deps): tiered uv.lock upgrade"
+            if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+              git fetch origin "$BRANCH"
+              git push --force-with-lease origin "$BRANCH"
+            else
+              git push -u origin "$BRANCH"
+            fi
+
+            EXISTING_PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // ""')
+            if [ -n "$EXISTING_PR" ]; then
+              gh pr edit "$EXISTING_PR" --title "chore(deps): tiered uv.lock upgrade" --body-file "$REPORT_MD"
+            else
+              gh pr create --base main --head "$BRANCH" --title "chore(deps): tiered uv.lock upgrade" --body-file "$REPORT_MD"
+            fi
+          elif [ "$ANY_FAILED" = "true" ]; then
+            gh label create deps-watch --description "Automated dependency upgrade watch" --color d93f0b || true
+            EXISTING_ISSUE=$(gh issue list --label deps-watch --state open --json number --jq '.[0].number // ""')
+            if [ -n "$EXISTING_ISSUE" ]; then
+              gh issue edit "$EXISTING_ISSUE" --body-file "$REPORT_MD"
+            else
+              gh issue create --title "deps-watch: tiered uv.lock upgrades failed" --label deps-watch --body-file "$REPORT_MD"
+            fi
+          else
+            echo "All dependency tiers are up-to-date."
+          fi
