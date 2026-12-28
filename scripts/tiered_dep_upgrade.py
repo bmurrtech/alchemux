@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -34,6 +35,7 @@ class TierSpec:
     description: str
     packages: tuple[str, ...]
     upgrade_all: bool = False
+    cooldown_days: int = 0
 
 
 DEFAULT_TIERS: tuple[TierSpec, ...] = (
@@ -48,6 +50,7 @@ DEFAULT_TIERS: tuple[TierSpec, ...] = (
             "requests",
             "certifi",
         ),
+        cooldown_days=1,
     ),
     TierSpec(
         name="pass2_core_cli_media",
@@ -63,12 +66,14 @@ DEFAULT_TIERS: tuple[TierSpec, ...] = (
             "tomli-w",
             "tomlkit",
         ),
+        cooldown_days=5,
     ),
     TierSpec(
         name="pass3_cloud_dev",
         description="Cloud SDKs, Dev & Remaining Transitives",
         packages=("boto3", "google-cloud-storage", "pytest"),
         upgrade_all=True,
+        cooldown_days=7,
     ),
 )
 
@@ -150,12 +155,59 @@ def compute_lock_deltas(before_text: str, after_text: str) -> list[str]:
     return deltas
 
 
-def _lock_upgrade_cmd(tier: TierSpec, *, prior_failed: bool = False) -> list[str]:
+def _exclude_newer_cutoff(
+    cooldown_days: int, *, now: Optional[datetime] = None
+) -> Optional[str]:
+    if cooldown_days <= 0:
+        return None
+    ref = now or datetime.now(timezone.utc)
+    cutoff = ref - timedelta(days=cooldown_days)
+    return cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _lock_upgrade_cmd(
+    tier: TierSpec,
+    *,
+    prior_failed: bool = False,
+    apply_cooldowns: bool = False,
+    cve_mode: bool = False,
+    now: Optional[datetime] = None,
+    all_tiers: Sequence[TierSpec] = DEFAULT_TIERS,
+) -> list[str]:
     if tier.upgrade_all and not prior_failed:
-        return ["uv", "lock", "--upgrade"]
-    cmd = ["uv", "lock"]
-    for pkg in tier.packages:
-        cmd.extend(["--upgrade-package", pkg])
+        cmd = ["uv", "lock", "--upgrade"]
+    else:
+        cmd = ["uv", "lock"]
+        for pkg in tier.packages:
+            cmd.extend(["--upgrade-package", pkg])
+    if apply_cooldowns:
+        if tier.upgrade_all and not prior_failed:
+            cutoff = _exclude_newer_cutoff(tier.cooldown_days, now=now)
+            if cutoff:
+                cmd.extend(["--exclude-newer", cutoff])
+            # Preserve earlier tiers' shorter/bypassed cooldowns so Pass 3 never
+            # downgrades packages already accepted by Pass 1 or Pass 2.
+            for other in all_tiers:
+                if other.name == tier.name:
+                    continue
+                other_days = (
+                    0
+                    if (cve_mode and other.name == "pass1_critical_security")
+                    else other.cooldown_days
+                )
+                other_cutoff = _exclude_newer_cutoff(other_days, now=now) or "false"
+                for pkg in other.packages:
+                    cmd.extend(["--exclude-newer-package", f"{pkg}={other_cutoff}"])
+        else:
+            days = (
+                0
+                if (cve_mode and tier.name == "pass1_critical_security")
+                else tier.cooldown_days
+            )
+            cutoff = _exclude_newer_cutoff(days, now=now)
+            if cutoff:
+                for pkg in tier.packages:
+                    cmd.extend(["--exclude-newer-package", f"{pkg}={cutoff}"])
     return cmd
 
 
@@ -170,6 +222,9 @@ def run_tiered_upgrades(
     *,
     tiers: Sequence[TierSpec] = DEFAULT_TIERS,
     skip_prek: bool = False,
+    apply_cooldowns: bool = False,
+    cve_mode: bool = False,
+    now: Optional[datetime] = None,
     runner: CommandRunner = _default_runner,
     prek_cmd_fn: Callable[[], list[str]] = _prek_cmd,
 ) -> UpgradeReport:
@@ -184,7 +239,14 @@ def run_tiered_upgrades(
     for tier in tiers:
         prev_lock = lock_path.read_text(encoding="utf-8")
         prior_failed = any(r.status == "failed" for r in results)
-        lock_cmd = _lock_upgrade_cmd(tier, prior_failed=prior_failed)
+        lock_cmd = _lock_upgrade_cmd(
+            tier,
+            prior_failed=prior_failed,
+            apply_cooldowns=apply_cooldowns,
+            cve_mode=cve_mode,
+            now=now,
+            all_tiers=tiers,
+        )
         lock_res = runner(lock_cmd, repo_root)
         if lock_res.returncode != 0:
             lock_path.write_text(prev_lock, encoding="utf-8")
@@ -328,6 +390,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Skip prek checks after pytest.",
     )
     parser.add_argument(
+        "--tier",
+        action="append",
+        choices=[t.name for t in DEFAULT_TIERS],
+        default=None,
+        help="Optional tier name(s) to run (default: all 3 passes in order).",
+    )
+    parser.add_argument(
+        "--apply-cooldowns",
+        action="store_true",
+        help="Apply per-tier --exclude-newer release soak windows (1d/5d/7d).",
+    )
+    parser.add_argument(
+        "--cve-mode",
+        action="store_true",
+        help="With --apply-cooldowns, bypass the 1-day soak on pass1_critical_security.",
+    )
+    parser.add_argument(
         "--json-out",
         type=Path,
         default=None,
@@ -341,9 +420,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    selected_tiers = (
+        tuple(t for t in DEFAULT_TIERS if t.name in set(args.tier))
+        if args.tier
+        else DEFAULT_TIERS
+    )
     report = run_tiered_upgrades(
         args.repo_root.resolve(),
+        tiers=selected_tiers,
         skip_prek=bool(args.skip_prek),
+        apply_cooldowns=bool(args.apply_cooldowns),
+        cve_mode=bool(args.cve_mode),
     )
     md = render_markdown_report(report)
     if args.json_out is not None:

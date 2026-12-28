@@ -150,6 +150,8 @@ amx "https://…"         # same CLI, shorter name
 uv tool upgrade alchemux
 ```
 
+If `uvx alchemux@latest --version` shows a newer release than `amx -v`, the persistent tool may be pinned to a local checkout. Reinstall from PyPI with `uv tool install --force alchemux`. See [KI-014](known-issues.md).
+
 ### Upgrading & transitioning models
 
 - Upgrading the CLI (`uv tool upgrade alchemux`) never silently swaps downloaded runtimes or model weights behind your back.

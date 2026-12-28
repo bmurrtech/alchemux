@@ -7,13 +7,22 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import json
+import re
 import sys
 import urllib.parse
 import urllib.request
 from typing import Any
 
 REPO = "0xShug0/audio.cpp"
+STABLE_SEMVER_RE = re.compile(r"^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$")
+
+
+def is_stable_semver_tag(tag: str) -> bool:
+    """Return True only for strict stable SemVer tags (vMAJOR.MINOR.PATCH)."""
+    return bool(STABLE_SEMVER_RE.fullmatch(tag.strip()))
+
 
 TARGET_ASSETS: dict[str, tuple[str, list[str]]] = {
     "macos-arm64-metal": ("audio-{tag}-bin-macos-arm64-metal.tar.gz", []),
@@ -86,13 +95,81 @@ def build_entries(release: dict[str, Any], tag: str) -> dict[str, dict[str, Any]
     return out
 
 
+def verify_manifest_urls(
+    entries: dict[str, dict[str, Any]], timeout: int = 20
+) -> list[str]:
+    """Verify all primary and companion archive URLs via HTTP HEAD and non-empty SHA-256."""
+    errors: list[str] = []
+    missing_targets = sorted(set(TARGET_ASSETS) - set(entries))
+    if missing_targets:
+        errors.append(f"Missing targets in manifest: {', '.join(missing_targets)}")
+    for target, entry in entries.items():
+        tag = str(entry.get("version") or "")
+        expected_extras = [
+            tpl.format(tag=tag) for tpl in TARGET_ASSETS.get(target, ("", []))[1]
+        ]
+        actual_extras = {
+            str(extra.get("asset") or "") for extra in entry.get("extra_archives", [])
+        }
+        for expected in expected_extras:
+            if expected not in actual_extras:
+                errors.append(
+                    f"{target}: missing configured companion archive {expected}"
+                )
+        archives = [entry, *entry.get("extra_archives", [])]
+        for item in archives:
+            url = str(item.get("url") or "")
+            sha = str(item.get("sha256") or "")
+            if len(sha) != 64 or any(c not in "0123456789abcdefABCDEF" for c in sha):
+                errors.append(f"{target}: invalid sha256 for {item.get('asset')}")
+            req = urllib.request.Request(
+                url, method="HEAD", headers={"User-Agent": "alchemux"}
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    if resp.status not in (200, 302):
+                        errors.append(f"{target}: HTTP {resp.status} for {url}")
+            except Exception as exc:
+                errors.append(f"{target}: HEAD failed for {url}: {exc}")
+    return errors
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print("Usage: generate_audiocpp_manifest.py <tag>", file=sys.stderr)
+    parser = argparse.ArgumentParser(
+        description="Generate pinned audio.cpp manifest entries from a stable SemVer GitHub release tag."
+    )
+    parser.add_argument("tag", help="GitHub release tag (e.g. v0.9.9)")
+    parser.add_argument(
+        "--allow-prerelease",
+        action="store_true",
+        help="Allow non-stable SemVer tags (e.g. rc/side-branch releases).",
+    )
+    parser.add_argument(
+        "--verify-urls",
+        action="store_true",
+        help="Verify all 6 target URLs via HTTP HEAD and validate SHA-256 digests.",
+    )
+    args = parser.parse_args(argv[1:])
+    tag = args.tag.strip()
+    if not args.allow_prerelease and not is_stable_semver_tag(tag):
+        print(
+            f"Refusing non-stable SemVer tag '{tag}' (expected vMAJOR.MINOR.PATCH).",
+            file=sys.stderr,
+        )
         return 2
-    tag = argv[1].strip()
     release = fetch_release(tag)
+    if not args.allow_prerelease and (
+        release.get("prerelease") or release.get("draft")
+    ):
+        print(f"Refusing prerelease/draft GitHub release '{tag}'.", file=sys.stderr)
+        return 2
     entries = build_entries(release, tag)
+    if args.verify_urls:
+        errors = verify_manifest_urls(entries)
+        if errors:
+            for err in errors:
+                print(f"ERROR: {err}", file=sys.stderr)
+            return 1
     print(
         json.dumps(
             {

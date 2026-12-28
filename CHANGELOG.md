@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] — 2026-12-28
+
+Patch: automated AI dependency maintenance harness, expanded test contracts, CodeRabbit review config, and Node 24 GitHub Actions upgrades.
+
+### Added
+
+- Offline mocked upload seam tests for `S3Uploader` and `GCPUploader` in `backend/app/tests/test_cloud_upload_seams.py`
+- Pinned `audio.cpp` manifest contract tests and strict stable SemVer tag validation (`vMAJOR.MINOR.PATCH`) in `backend/app/tests/test_audiocpp_manifest_contract.py`
+- Per-tier `--exclude-newer` cooldown support (`1d`/`5d`/`7d`), `--cve-mode`, and `--tier` filtering in `scripts/tiered_dep_upgrade.py`
+- Strict SemVer filtering and `--verify-urls` HTTP HEAD / SHA-256 verification in `scripts/generate_audiocpp_manifest.py`
+- Reusable Antigravity dynamic workflow (`scripts/ai_dep_triage_workflow.py`) and `.coderabbit.yaml` repository review config
+
+### Changed
+
+- Upgraded GitHub Actions workflows (`ci.yml`, `prek.yml`, `release.yml`) to Node 24 action releases (`actions/checkout@v7`, `astral-sh/setup-uv@v10.4.2`, `j178/prek-action@v3.1.3`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`)
+- Replaced legacy scheduled GitHub Actions upgraders with local Antigravity `/automation` + `/run-workflow` paired with GitHub Rulesets, Dependabot security alerts, and two-stage CodeRabbit reviews
+
+### Removed
+
+- Removed legacy `.github/workflows/deps-watch.yml` and `.github/workflows/audiocpp-bump.yml` workflows
+
+### Fixed
+
+- Updated stale `test_live_local_ai_single_url_transmutation` model config from `whisper-large-v3-turbo` to `nemotron-3.5-asr-0.6b`
+- Document that `uv tool upgrade alchemux` keeps a local-directory tool install, so `amx -v` can lag PyPI until `uv tool install --force alchemux` ([KI-014](docs/known-issues.md))
+
 ## [0.2.2] — 2026-12-26
 
 Patch: Alchemical Pulse CLI refresh, agent design standards, grouped `--help` panels, trackable README screenshots, and cross-platform CI fixes (Windows, macOS, Ubuntu).

@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+reviews:
+  profile: "chill"
+  high_level_summary: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+  path_instructions:
+    - path: "uv.lock"
+      instructions: >
+        Verify dependency bumps do not pull pre-release/nightly builds or
+        known-vulnerable packages (especially yt-dlp, yt-dlp-ejs, cryptography,
+        urllib3, requests, certifi). Skip formatting nitpicks on lockfile diffs.
+    - path: "backend/app/core/runtime_manager.py"
+      instructions: >
+        Verify AUDIOCPP_RELEASE is a strict stable SemVer tag (vMAJOR.MINOR.PATCH),
+        all 6 targets have HTTPS URLs and non-empty 64-char SHA-256 digests, and
+        no silent runtime auto-update or custom-path binary execution is introduced.
+    - path: "backend/app/**"
+      instructions: >
+        Enforce Alchemux domain seams (no secrets in logs, no traceback walls on
+        handled fractures, preserve offline CI determinism, cross-platform paths).
+    - path: "scripts/**"
+      instructions: >
+        Check error handling, atomic/revert safety, non-interactive subprocess
+        execution, and strict SemVer/cooldown guardrails.
+chat:
+  auto_reply: true

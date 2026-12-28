@@ -156,12 +156,24 @@ uv tool upgrade alchemux
 uv tool uninstall alchemux
 ```
 
-> **Tip:** If `uv tool upgrade alchemux` fails or you still see an older version, uninstall and install cleanly:
+`uvx alchemux@latest --version` runs the published package. `amx -v` and `alchemux -v` report the persistent `uv tool` install.
+
+> **Tip:** If `uv tool upgrade alchemux` fails or `amx -v` still shows an older version, the tool may be pinned to a local checkout (`uv tool install .` or `uv tool install --from /path/to/alchemux`). Upgrade then rebuilds that directory and does not fetch PyPI. Reinstall from PyPI:
+>
+> ```bash
+> uv tool install --force alchemux
+> amx -v
+> ```
+>
+> Or uninstall and install cleanly:
 >
 > ```bash
 > uv tool uninstall alchemux
 > uv tool install alchemux
+> amx -v
 > ```
+>
+> See [KI-014](docs/known-issues.md).
 
 ### Run from source (development)
 
