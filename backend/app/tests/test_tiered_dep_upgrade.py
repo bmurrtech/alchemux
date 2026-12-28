@@ -147,3 +147,32 @@ def test_pass1_fail_still_allows_pass2_and_writes_json_md_reports(
     loaded = json.loads(json_out.read_text("utf-8"))
     assert loaded["changed"] is True and loaded["any_failed"] is True
     assert "mutagen: 1.0 -> 2.0" in md_out.read_text("utf-8")
+
+
+def test_cooldown_flags_apply_per_tier_and_cve_mode_bypasses_pass1() -> None:
+    from datetime import datetime, timezone
+
+    mod = _load_module()
+    fixed_now = datetime(2026, 12, 28, 12, 0, 0, tzinfo=timezone.utc)
+    pass1, pass2, pass3 = mod.DEFAULT_TIERS
+
+    cmd1 = mod._lock_upgrade_cmd(pass1, apply_cooldowns=True, now=fixed_now)
+    assert "--exclude-newer" not in cmd1
+    assert "yt-dlp=2026-12-27T12:00:00Z" in cmd1
+
+    cmd1_cve = mod._lock_upgrade_cmd(
+        pass1, apply_cooldowns=True, cve_mode=True, now=fixed_now
+    )
+    assert "--exclude-newer" not in cmd1_cve
+    assert "--exclude-newer-package" not in cmd1_cve
+
+    cmd2 = mod._lock_upgrade_cmd(pass2, apply_cooldowns=True, now=fixed_now)
+    assert "--exclude-newer" not in cmd2
+    assert "typer=2026-12-23T12:00:00Z" in cmd2
+
+    cmd3 = mod._lock_upgrade_cmd(
+        pass3, apply_cooldowns=True, cve_mode=True, now=fixed_now
+    )
+    assert cmd3[cmd3.index("--exclude-newer") + 1] == "2026-12-21T12:00:00Z"
+    assert "yt-dlp=false" in cmd3
+    assert "typer=2026-12-23T12:00:00Z" in cmd3

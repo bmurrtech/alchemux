@@ -10,14 +10,14 @@ Alchemux is a terminal-first media CLI (Python 3.12+) wrapping yt-dlp and system
 
 - `backend/app/` — CLI, distill/seal pipeline, cloud, config
 - `backend/app/tests/` — pytest suite
-- `scripts/` — dev-only maintenance helpers (`generate_audiocpp_manifest.py` for pinned `audio.cpp` release manifests; `tiered_dep_upgrade.py` for cascading 3-pass `uv.lock` upgrades; `changelog_release_notes.py` to wrap editorial GitHub Release notes)
+- `scripts/` — dev-only maintenance helpers (`generate_audiocpp_manifest.py` for pinned `audio.cpp` release manifests with strict SemVer & URL verification; `tiered_dep_upgrade.py` for cascading 3-pass `uv.lock` upgrades with per-tier cooldowns; `ai_dep_triage_workflow.py` for Antigravity `/run-workflow` dependency triage; `changelog_release_notes.py` to wrap editorial GitHub Release notes)
 - `docs/` — install, commands, configs, design standards, legend, known issues, debug reporting, README screenshots under `docs/assets/`, editorial release notes under `docs/releases/`
 - `docs/adr/` — architecture decision records (catalog stub in `docs/adr/index.md`)
 - `knowledge/` — OKF index; glossary lives in CONTEXT.md
 - `.scratch/` — local untracked agent dumps only (`visuals/`, `adr-optics/`; gitignored)
 - `local_tests/` — optional local-only benchmark media and regression harness (gitignored)
 - `CHANGELOG.md` — Keep a Changelog; keep `## [Unreleased]` current after implement/review
-- `.github/workflows/` — `ci.yml`, `prek.yml`, `release.yml`, `audiocpp-bump.yml`, `deps-watch.yml`
+- `.github/workflows/` — `ci.yml`, `prek.yml`, `release.yml`
 
 ## Setup
 
@@ -38,7 +38,7 @@ prek run --all-files
 uv lock --check
 ```
 
-CI (push/PR to `main`): [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs prek hygiene and pytest + uv smoke on Ubuntu/Windows/macOS as independent jobs (pytest still runs if prek fails). [`.github/workflows/prek.yml`](.github/workflows/prek.yml) is the same hygiene check on PRs and `main`. Scheduled maintenance: [`.github/workflows/audiocpp-bump.yml`](.github/workflows/audiocpp-bump.yml) (`audio.cpp` release/advisory check) and [`.github/workflows/deps-watch.yml`](.github/workflows/deps-watch.yml) (weekly 3-pass `uv.lock` upgrade via `scripts/tiered_dep_upgrade.py`). Release on `v*` tags: [`.github/workflows/release.yml`](.github/workflows/release.yml) gates on tag/version match, `uv lock --check`, pytest, `uv build`, and uvx smoke — not prek. Maintainer notes in [CONTRIBUTING.md](CONTRIBUTING.md).
+CI (push/PR to `main`): [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs prek hygiene and pytest + uv smoke on Ubuntu/Windows/macOS as independent jobs (pytest still runs if prek fails). [`.github/workflows/prek.yml`](.github/workflows/prek.yml) is the same hygiene check on PRs and `main`. Dependency maintenance runs via local Antigravity `/automation` + `scripts/ai_dep_triage_workflow.py` paired with GitHub Rulesets, Dependabot security alerts, and `.coderabbit.yaml`. Release on `v*` tags: [`.github/workflows/release.yml`](.github/workflows/release.yml) gates on tag/version match, `uv lock --check`, pytest, `uv build`, and uvx smoke — not prek. Maintainer notes in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Ruff (lint + format) via prek (`prek.toml` + `[tool.ruff]` in `pyproject.toml`). Target: py312, line-length 88.
 
@@ -76,7 +76,7 @@ When cutting a version (authorized `version` + channel; tag `v<version>`):
 
 - Never hardcode credentials, tokens, or cloud keys.
 - Mask secrets in logs and error output.
-- Dependency / Oct 2026 Brotli triage: [docs/known-issues.md — Dependency security](docs/known-issues.md#dependency-security-oct-2026). Default install is `yt-dlp` + `yt-dlp-ejs` and omits optional Brotli; keep system FFmpeg current. Weekly dependency hygiene runs via [`.github/workflows/deps-watch.yml`](.github/workflows/deps-watch.yml) (3-pass cascading PRs) paired with GitHub Dependabot security alerts for out-of-band CVEs.
+- Dependency / Oct 2026 Brotli triage: [docs/known-issues.md — Dependency security](docs/known-issues.md#dependency-security-oct-2026). Default install is `yt-dlp` + `yt-dlp-ejs` and omits optional Brotli; keep system FFmpeg current. Tiered dependency maintenance runs via local Antigravity `/automation` + `scripts/ai_dep_triage_workflow.py` paired with GitHub Dependabot security alerts, GitHub Rulesets, and CodeRabbit reviews.
 
 ## Testing
 

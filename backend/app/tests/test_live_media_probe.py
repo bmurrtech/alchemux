@@ -105,7 +105,7 @@ def test_live_local_ai_single_url_transmutation(tmp_path: Path) -> None:
     """Explicit opt-in single-request integration check (never runs in offline CI).
 
     Preconditions: tester has already confirmed & completed local AI downloads
-    under the OS-dynamic store (or set ALCHEMUX_WHISPER_BIN / ALCHEMUX_LLAMA_BIN).
+    under the OS-dynamic store (or set ALCHEMUX_AUDIOCPP_BIN / ALCHEMUX_LLAMA_BIN).
     Makes at most one real network request to LIVE_LOCAL_AI_URL and reports
     network, extraction, media-probe, and local-AI failures distinctly.
     """
@@ -120,7 +120,7 @@ def test_live_local_ai_single_url_transmutation(tmp_path: Path) -> None:
         "[network]\nretries = 0\n"
         '[download]\ninfo_file = true\ninfo_file_format = "md"\n'
         "[local_ai]\nauto_transcribe = true\nauto_summarize = true\n"
-        'stt_model = "whisper-large-v3-turbo"\n'
+        'stt_model = "nemotron-3.5-asr-0.6b"\n'
         'summary_model = "nemotron-3.5-bolt-e4b"\n'
         'language = "en"\n'
         'model_store = ""\n'

@@ -34,6 +34,7 @@ Curated list of **documented, recurring limitations** in Alchemux. This page hel
 | **KI-011** | Paths (WSL) | Permission or path errors on config/output | Common with mixed Windows/WSL paths — see [configs.md — WSL](configs.md) | **Active** |
 | **KI-012** | Cloud | S3/GCP upload fails after download | Run `alchemux doctor`; verify credentials and bucket settings in `alchemux config` ([commands.md](commands.md)) | **Active** |
 | **KI-013** | Legal / ToS | Site blocks download or account action | Ensure you have rights to the content and comply with the **source site’s terms**. Alchemux does not bypass DRM or access controls | **By design** |
+| **KI-014** | Install | `uvx alchemux@latest --version` shows the latest PyPI release, but `amx -v` / `alchemux -v` still report an older version after `uv tool upgrade alchemux` | **Cause:** the persistent tool was installed from a local directory (`uv tool install .` or `--from /path/to/alchemux`), so upgrade rebuilds that checkout and does not fetch PyPI. Confirm with `uv tool list`. Remedy: `uv tool install --force alchemux` (or uninstall, then `uv tool install alchemux`), then re-check `amx -v`. To keep a checkout install, `git pull` in that tree first. See [README — Upgrade / uninstall](../README.md#3-upgrade--uninstall) | **Active** |
 
 ---
 
