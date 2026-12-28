@@ -221,6 +221,7 @@ def run_tiered_upgrades(
     repo_root: Path,
     *,
     tiers: Sequence[TierSpec] = DEFAULT_TIERS,
+    policy_tiers: Optional[Sequence[TierSpec]] = None,
     skip_prek: bool = False,
     apply_cooldowns: bool = False,
     cve_mode: bool = False,
@@ -235,6 +236,7 @@ def run_tiered_upgrades(
 
     initial_lock = lock_path.read_text(encoding="utf-8")
     results: list[PassResult] = []
+    cooldown_policy = policy_tiers if policy_tiers is not None else DEFAULT_TIERS
 
     for tier in tiers:
         prev_lock = lock_path.read_text(encoding="utf-8")
@@ -245,7 +247,7 @@ def run_tiered_upgrades(
             apply_cooldowns=apply_cooldowns,
             cve_mode=cve_mode,
             now=now,
-            all_tiers=tiers,
+            all_tiers=cooldown_policy,
         )
         lock_res = runner(lock_cmd, repo_root)
         if lock_res.returncode != 0:
@@ -428,6 +430,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     report = run_tiered_upgrades(
         args.repo_root.resolve(),
         tiers=selected_tiers,
+        policy_tiers=DEFAULT_TIERS,
         skip_prek=bool(args.skip_prek),
         apply_cooldowns=bool(args.apply_cooldowns),
         cve_mode=bool(args.cve_mode),

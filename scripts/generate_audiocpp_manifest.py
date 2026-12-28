@@ -16,7 +16,9 @@ import urllib.request
 from typing import Any
 
 REPO = "0xShug0/audio.cpp"
-STABLE_SEMVER_RE = re.compile(r"^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$")
+STABLE_SEMVER_RE = re.compile(
+    r"^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$", re.ASCII
+)
 
 
 def is_stable_semver_tag(tag: str) -> bool:

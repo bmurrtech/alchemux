@@ -34,6 +34,7 @@ def test_stable_semver_tag_rejects_nightlies_and_side_branches() -> None:
     assert mod.is_stable_semver_tag("v0.9.8-mr3-acemusic") is False
     assert mod.is_stable_semver_tag("v0.9.9-rc1") is False
     assert mod.is_stable_semver_tag("v0.09.9") is False
+    assert mod.is_stable_semver_tag("v1\u0662.0.0") is False
     assert mod.is_stable_semver_tag("nightly") is False
     assert mod.is_stable_semver_tag("0.9.9") is False
 
@@ -42,7 +43,22 @@ def test_pinned_runtime_manifest_covers_all_six_targets_with_valid_digests() -> 
     mod = _load_manifest_script()
     assert mod.is_stable_semver_tag(AUDIOCPP_RELEASE)
 
-    expected_targets = set(mod.TARGET_ASSETS)
+    expected_targets = {
+        "macos-arm64-metal",
+        "macos-x86_64-cpu",
+        "linux-x86_64-cpu",
+        "linux-x86_64-cuda",
+        "windows-x86_64-cpu",
+        "windows-x86_64-cuda",
+    }
+    expected_cuda_companions = {
+        "linux-x86_64-cuda": {
+            f"audio-{AUDIOCPP_RELEASE}-cudart-ubuntu-x64-cuda12.8.tar.gz"
+        },
+        "windows-x86_64-cuda": {
+            f"audio-{AUDIOCPP_RELEASE}-cudart-windows-x64-cuda12.4.zip"
+        },
+    }
     manifest_targets = {
         target
         for (engine, target), entry in RUNTIME_MANIFEST.items()
@@ -53,6 +69,12 @@ def test_pinned_runtime_manifest_covers_all_six_targets_with_valid_digests() -> 
     for target in sorted(expected_targets):
         entry = RUNTIME_MANIFEST[("audiocpp", target)]
         assert entry["version"] == AUDIOCPP_RELEASE
+        if target in expected_cuda_companions:
+            actual_companions = {
+                str(extra.get("asset") or "")
+                for extra in entry.get("extra_archives", [])
+            }
+            assert actual_companions == expected_cuda_companions[target]
         archives = [entry, *entry.get("extra_archives", [])]
         for item in archives:
             url = str(item.get("url") or "")

@@ -176,6 +176,7 @@ def test_gcp_uploader_uploads_and_cleans_up_temp_credentials(
         def bucket(self, _name: str) -> _FakeBucket:
             return _FakeBucket()
 
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
     monkeypatch.setattr(gcp_upload.storage, "Client", _FakeStorageClient)
     uploader = gcp_upload.GCPUploader(
         _FakeConfig(
